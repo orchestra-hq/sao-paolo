@@ -9,34 +9,47 @@ from .utils import load_json
 
 # Build/run/test flags dbt ls rejects ("No such option" on 1.x, "unexpected
 # argument" on 2.x); the 1.x ones are checked in test_ls.py against the installed
-# click command tree, the 2.x-only ones are listed by hand below.
-DBT_LS_ARGS_NOT_ACCEPTED = {
+# click command tree, the 2.x-only ones are listed by hand below. Split by whether
+# the flag takes a value, so a bare token after a dropped flag is known to be
+# either that flag's value or a positional node target.
+_DROPPED_FLAGS_WITHOUT_VALUE = {
     "--empty",
     "--no-empty",
-    "--event-time-end",
-    "--event-time-start",
     "--export-saved-queries",
     "--no-export-saved-queries",
     "--full-refresh",
     "-f",
     "--include-saved-query",
     "--no-include-saved-query",
-    "--sample",
     "--show",
-    "--sqlparse",
     "--store-failures",
-    "--threads",
-    # dbt 2.x only; its build/run/test args carry these, its list args do not.
+    # dbt 2.x only.
     "--batch-tests",
     "--no-batch-tests",
     "--force-node-selection",
     "--generate-info-schema",
+    "--skip-checks",
+    "--skip-redundant-tests",
+}
+_DROPPED_FLAGS_WITH_VALUE = {
+    "--event-time-end",
+    "--event-time-start",
+    "--sample",
+    "--sqlparse",
+    "--threads",
+    # dbt 2.x only.
     "--info-schema-dir",
+    # ls takes --output too, but only some of build's values (not e.g. `table`);
+    # get_args_for_ls appends its own `--output json` anyway.
+    "--output",
     "--run-cache-mode",
     "--sampled",
+    "--state-mode",
     "--static-analysis",
     "--with-sample",
 }
+_VARIADIC_FLAGS = {"--sampled"}
+DBT_LS_ARGS_NOT_ACCEPTED = _DROPPED_FLAGS_WITHOUT_VALUE | _DROPPED_FLAGS_WITH_VALUE
 
 
 class NodesToRun(NamedTuple):
@@ -64,14 +77,30 @@ def get_args_for_ls(user_args: tuple) -> list[str]:
         "-q",
     ]
 
-    # Drop unaccepted flags plus their values (no positionals, so bare tokens are values).
+    # Drop unaccepted flags plus their values. dbt 2.x `test` also takes positional
+    # node targets ("same as --select node_1 ... node_n"), which ls rejects, so a
+    # bare token that isn't a flag's value becomes `--select <token>`. Bare tokens
+    # after a kept flag pass through: we don't know whether that flag takes values.
     list_user_args = []
-    dropping = False
+    # What the next bare token is: "target", "keep", "drop" (one value) or
+    # "drop_all" (a variadic's values).
+    next_bare = "target"
     for user_arg in user_args:
         if user_arg.startswith("-"):
-            dropping = user_arg.split("=", 1)[0] in DBT_LS_ARGS_NOT_ACCEPTED
-        if not dropping:
+            flag, has_inline_value = user_arg.split("=", 1)[0], "=" in user_arg
+            if flag not in DBT_LS_ARGS_NOT_ACCEPTED:
+                list_user_args.append(user_arg)
+                next_bare = "keep"
+            elif flag in _DROPPED_FLAGS_WITHOUT_VALUE or has_inline_value:
+                next_bare = "target"
+            else:
+                next_bare = "drop_all" if flag in _VARIADIC_FLAGS else "drop"
+        elif next_bare == "target":
+            list_user_args += ["--select", user_arg]
+        elif next_bare == "keep":
             list_user_args.append(user_arg)
+        elif next_bare == "drop":
+            next_bare = "target"
 
     return command_args + resource_type_args + list_user_args + output_args
 

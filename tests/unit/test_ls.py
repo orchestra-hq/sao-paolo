@@ -1,7 +1,12 @@
 import pytest
 
 from src.orchestra_dbt.constants import RESOURCE_TYPES_TO_LS
-from src.orchestra_dbt.ls import DBT_LS_ARGS_NOT_ACCEPTED, get_args_for_ls
+from src.orchestra_dbt.ls import (
+    _DROPPED_FLAGS_WITH_VALUE,
+    _DROPPED_FLAGS_WITHOUT_VALUE,
+    DBT_LS_ARGS_NOT_ACCEPTED,
+    get_args_for_ls,
+)
 
 _RESOURCE_TYPES = [a for rt in RESOURCE_TYPES_TO_LS for a in ("--resource-type", rt)]
 _OUTPUT = ["--output", "json", "--output-keys", "original_file_path", "fqn", "-q"]
@@ -102,6 +107,39 @@ class TestGetArgsForLsStripsUnacceptedFlags:
             *_OUTPUT,
         ]
 
+    def test_strips_more_dbt_v2_build_only_flags(self):
+        """dbt-oss 2.0.11's ls rejects these with "unexpected argument"."""
+        assert get_args_for_ls(
+            (
+                "--state-mode",
+                "read-write",
+                "--skip-checks",
+                "--skip-redundant-tests",
+                "--select",
+                "x",
+            )
+        ) == ["ls", *_RESOURCE_TYPES, "--select", "x", *_OUTPUT]
+
+    def test_strips_users_output_so_ours_applies(self):
+        """dbt 2.x build takes `--output table`; ls rejects that value."""
+        for user_output in (("--output", "table"), ("--output=table",)):
+            assert get_args_for_ls(("-s", "x", *user_output)) == [
+                "ls",
+                *_RESOURCE_TYPES,
+                "-s",
+                "x",
+                *_OUTPUT,
+            ]
+
+    def test_single_value_flag_eats_only_one_token(self):
+        assert get_args_for_ls(("--threads", "8", "models/a.sql")) == [
+            "ls",
+            *_RESOURCE_TYPES,
+            "--select",
+            "models/a.sql",
+            *_OUTPUT,
+        ]
+
     def test_keeps_flags_dbt_ls_accepts(self):
         assert get_args_for_ls(("--defer", "--state", "prod", "--target", "ci")) == [
             "ls",
@@ -113,6 +151,56 @@ class TestGetArgsForLsStripsUnacceptedFlags:
             "ci",
             *_OUTPUT,
         ]
+
+
+class TestGetArgsForLsPositionalTargets:
+    """dbt 2.x `test` takes positional node targets ("same as --select node_1 ...
+    node_n"); ls rejects positionals, so they become --select args."""
+
+    def test_leading_targets_become_select(self):
+        assert get_args_for_ls(("models/a.sql", "b", "-t", "prod")) == [
+            "ls",
+            *_RESOURCE_TYPES,
+            "--select",
+            "models/a.sql",
+            "--select",
+            "b",
+            "-t",
+            "prod",
+            *_OUTPUT,
+        ]
+
+    def test_target_after_dropped_boolean_flag_is_kept(self):
+        assert get_args_for_ls(("--full-refresh", "models/a.sql")) == [
+            "ls",
+            *_RESOURCE_TYPES,
+            "--select",
+            "models/a.sql",
+            *_OUTPUT,
+        ]
+
+    def test_target_after_dropped_equals_form_is_kept(self):
+        assert get_args_for_ls(("--threads=8", "models/a.sql")) == [
+            "ls",
+            *_RESOURCE_TYPES,
+            "--select",
+            "models/a.sql",
+            *_OUTPUT,
+        ]
+
+    def test_tokens_after_kept_flags_pass_through(self):
+        assert get_args_for_ls(("--select", "a", "b")) == [
+            "ls",
+            *_RESOURCE_TYPES,
+            "--select",
+            "a",
+            "b",
+            *_OUTPUT,
+        ]
+
+
+def test_value_and_no_value_flag_sets_are_disjoint():
+    assert not (_DROPPED_FLAGS_WITHOUT_VALUE & _DROPPED_FLAGS_WITH_VALUE)
 
 
 def test_stripped_flags_cover_every_build_only_option_in_installed_dbt():
