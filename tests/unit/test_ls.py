@@ -216,6 +216,17 @@ class TestGetArgsForLsPositionalTargets:
                 *_OUTPUT,
             ]
 
+    def test_keeps_attached_short_options(self):
+        assert get_args_for_ls(("-tprod", "-smodel_a", "models/b.sql")) == [
+            "ls",
+            *_RESOURCE_TYPES,
+            "-tprod",
+            "-smodel_a",
+            "--select",
+            "models/b.sql",
+            *_OUTPUT,
+        ]
+
     def test_negative_number_is_a_value_not_a_flag(self):
         assert get_args_for_ls(("--limit", "-1", "-s", "x")) == [
             "ls",

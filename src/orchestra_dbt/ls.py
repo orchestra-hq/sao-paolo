@@ -81,6 +81,9 @@ def get_args_for_ls(user_args: tuple) -> list[str]:
         # A negative number (`--limit -1`) is a value, not a flag.
         if user_arg.startswith("-") and not user_arg[1:2].isdigit():
             flag, has_inline_value = user_arg.split("=", 1)[0], "=" in user_arg
+            # Attached short form, e.g. `-tprod` or `-smodel_a`.
+            if not user_arg.startswith("--") and len(user_arg) > 2:
+                flag, has_inline_value = user_arg[:2], True
             if flag not in LS_FLAGS:
                 next_bare = "target" if has_inline_value else "drop"
                 continue
