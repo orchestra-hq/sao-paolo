@@ -1,6 +1,6 @@
 import json
 from pathlib import Path
-from typing import NamedTuple
+from typing import Literal, NamedTuple
 
 from .compatibility import dbt_core_import_error_message
 from .constants import RESOURCE_TYPES_TO_LS
@@ -49,6 +49,57 @@ _DROPPED_FLAGS_WITH_VALUE = {
     "--with-sample",
 }
 _VARIADIC_FLAGS = {"--sampled"}
+# Single-value options dbt 2.x `test` and `ls` both take (from dbt-oss 2.0.11's
+# --help), so a bare token after one value is a positional target again. Kept
+# flags not listed here (variadics like --select, unknowns) leave later bare
+# tokens alone, as dbt itself reads them as that flag's values.
+_KEPT_FLAGS_WITH_ONE_VALUE = {
+    "--compute",
+    "--feature",
+    "--host",
+    "--indirect-selection",
+    "--invocation-id",
+    "--limit",
+    "--log-format",
+    "--log-format-file",
+    "--log-level",
+    "--log-level-file",
+    "--log-path",
+    "--maximum-seed-size-mib",
+    "--metadata-dir",
+    "--otel-file-name",
+    "--otel-parquet-file-name",
+    "--packages-install-path",
+    "--parent-span-id",
+    "--port",
+    "--profile",
+    "--profiles-dir",
+    "--project-dir",
+    "--selector",
+    "--state",
+    "--target",
+    "-t",
+    "--target-path",
+    "--vars",
+}
+# Boolean options dbt 2.x `test` and `ls` both take.
+_KEPT_FLAGS_WITHOUT_VALUE = {
+    "--defer",
+    "--dirty",
+    "--manage-state",
+    "--no-manage-state",
+    "--no-send-anonymous-usage-stats",
+    "--no-version-check",
+    "--require-hub-verified-downloads",
+    "--send-anonymous-usage-stats",
+    "--use-v2-compatible-package-downloads",
+    "--write-catalog",
+    "--write-json",
+    "--debug",
+    "-d",
+    "--quiet",
+    "-q",
+}
 DBT_LS_ARGS_NOT_ACCEPTED = _DROPPED_FLAGS_WITHOUT_VALUE | _DROPPED_FLAGS_WITH_VALUE
 
 
@@ -79,28 +130,35 @@ def get_args_for_ls(user_args: tuple) -> list[str]:
 
     # Drop unaccepted flags plus their values. dbt 2.x `test` also takes positional
     # node targets ("same as --select node_1 ... node_n"), which ls rejects, so a
-    # bare token that isn't a flag's value becomes `--select <token>`. Bare tokens
-    # after a kept flag pass through: we don't know whether that flag takes values.
-    list_user_args = []
-    # What the next bare token is: "target", "keep", "drop" (one value) or
-    # "drop_all" (a variadic's values).
+    # bare token that isn't a flag's value becomes `--select <token>`.
+    list_user_args: list[str] = []
+    next_bare: Literal["target", "keep_one", "keep_all", "drop_one", "drop_all"]
     next_bare = "target"
     for user_arg in user_args:
-        if user_arg.startswith("-"):
+        # A negative number (`--limit -1`) is a value, not a flag.
+        if user_arg.startswith("-") and not user_arg[1:2].isdigit():
             flag, has_inline_value = user_arg.split("=", 1)[0], "=" in user_arg
             if flag not in DBT_LS_ARGS_NOT_ACCEPTED:
                 list_user_args.append(user_arg)
-                next_bare = "keep"
-            elif flag in _DROPPED_FLAGS_WITHOUT_VALUE or has_inline_value:
+                if has_inline_value or flag in _KEPT_FLAGS_WITHOUT_VALUE:
+                    next_bare = "target"
+                elif flag in _KEPT_FLAGS_WITH_ONE_VALUE:
+                    next_bare = "keep_one"
+                else:
+                    next_bare = "keep_all"
+            elif has_inline_value or flag in _DROPPED_FLAGS_WITHOUT_VALUE:
                 next_bare = "target"
             else:
-                next_bare = "drop_all" if flag in _VARIADIC_FLAGS else "drop"
+                next_bare = "drop_all" if flag in _VARIADIC_FLAGS else "drop_one"
         elif next_bare == "target":
             list_user_args += ["--select", user_arg]
-        elif next_bare == "keep":
+        elif next_bare in ("keep_one", "keep_all"):
             list_user_args.append(user_arg)
-        elif next_bare == "drop":
+            if next_bare == "keep_one":
+                next_bare = "target"
+        elif next_bare == "drop_one":
             next_bare = "target"
+        # drop_all: a variadic's further values, dropped with it.
 
     return command_args + resource_type_args + list_user_args + output_args
 

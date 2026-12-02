@@ -188,6 +188,38 @@ class TestGetArgsForLsPositionalTargets:
             *_OUTPUT,
         ]
 
+    def test_target_after_kept_single_value_flag_becomes_select(self):
+        assert get_args_for_ls(("-t", "prod", "models/a.sql")) == [
+            "ls",
+            *_RESOURCE_TYPES,
+            "-t",
+            "prod",
+            "--select",
+            "models/a.sql",
+            *_OUTPUT,
+        ]
+
+    def test_target_after_kept_boolean_flag_becomes_select(self):
+        assert get_args_for_ls(("--defer", "models/a.sql")) == [
+            "ls",
+            *_RESOURCE_TYPES,
+            "--defer",
+            "--select",
+            "models/a.sql",
+            *_OUTPUT,
+        ]
+
+    def test_negative_number_is_a_value_not_a_flag(self):
+        assert get_args_for_ls(("--limit", "-1", "models/a.sql")) == [
+            "ls",
+            *_RESOURCE_TYPES,
+            "--limit",
+            "-1",
+            "--select",
+            "models/a.sql",
+            *_OUTPUT,
+        ]
+
     def test_tokens_after_kept_flags_pass_through(self):
         assert get_args_for_ls(("--select", "a", "b")) == [
             "ls",
@@ -216,3 +248,16 @@ def test_stripped_flags_cover_every_build_only_option_in_installed_dbt():
 
     build_only = (opts("build") | opts("run") | opts("test")) - opts("list")
     assert build_only <= DBT_LS_ARGS_NOT_ACCEPTED
+
+    # A bare token after a dropped flag is its value or a positional target,
+    # decided by which set the flag is in, so that has to match click.
+    for name in ("build", "run", "test"):
+        for param in commands[name].params:
+            for opt in (*param.opts, *param.secondary_opts):
+                if opt in build_only:
+                    expected = (
+                        _DROPPED_FLAGS_WITHOUT_VALUE
+                        if getattr(param, "is_flag", False)
+                        else _DROPPED_FLAGS_WITH_VALUE
+                    )
+                    assert opt in expected, opt
