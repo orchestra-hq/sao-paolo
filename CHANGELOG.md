@@ -5,6 +5,13 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.6.1](https://github.com/orchestra-hq/sao-paolo/compare/1.6.0...1.6.1) (2026-12-02)
+
+
+### Fixed
+
+* drop dbt 2 --batch-tests from stateful dbt ls args ([#143](https://github.com/orchestra-hq/sao-paolo/issues/143)) ([ba54d8d](https://github.com/orchestra-hq/sao-paolo/commit/ba54d8d15f98a46587d5bd1960ecbb7475e4733c))
+
 ## [1.6.0](https://github.com/orchestra-hq/sao-paolo/compare/1.5.0...1.6.0) (2026-10-28)
 
 
