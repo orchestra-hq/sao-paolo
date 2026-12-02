@@ -2,9 +2,10 @@ import pytest
 
 from src.orchestra_dbt.constants import RESOURCE_TYPES_TO_LS
 from src.orchestra_dbt.ls import (
-    _DROPPED_FLAGS_WITH_VALUE,
-    _DROPPED_FLAGS_WITHOUT_VALUE,
-    DBT_LS_ARGS_NOT_ACCEPTED,
+    _LS_FLAGS_WITH_ONE_VALUE,
+    _LS_FLAGS_WITH_VALUES,
+    _LS_FLAGS_WITHOUT_VALUE,
+    LS_FLAGS,
     get_args_for_ls,
 )
 
@@ -131,15 +132,6 @@ class TestGetArgsForLsStripsUnacceptedFlags:
                 *_OUTPUT,
             ]
 
-    def test_single_value_flag_eats_only_one_token(self):
-        assert get_args_for_ls(("--threads", "8", "models/a.sql")) == [
-            "ls",
-            *_RESOURCE_TYPES,
-            "--select",
-            "models/a.sql",
-            *_OUTPUT,
-        ]
-
     def test_keeps_flags_dbt_ls_accepts(self):
         assert get_args_for_ls(("--defer", "--state", "prod", "--target", "ci")) == [
             "ls",
@@ -151,6 +143,34 @@ class TestGetArgsForLsStripsUnacceptedFlags:
             "ci",
             *_OUTPUT,
         ]
+
+
+class TestGetArgsForLsAllowlist:
+    def test_drops_flags_it_does_not_know(self):
+        """A flag a future dbt adds to build/run/test is dropped, not forwarded."""
+        assert get_args_for_ls(("--some-new-flag", "v", "-s", "x")) == [
+            "ls",
+            *_RESOURCE_TYPES,
+            "-s",
+            "x",
+            *_OUTPUT,
+        ]
+
+    def test_keeps_selection_state_and_project_flags(self):
+        args = (
+            "--exclude",
+            "a",
+            "--selector",
+            "nightly",
+            "--state",
+            "prod",
+            "--favor-state",
+            "--project-dir",
+            "p",
+            "--vars",
+            "{x: 1}",
+        )
+        assert get_args_for_ls(args) == ["ls", *_RESOURCE_TYPES, *args, *_OUTPUT]
 
 
 class TestGetArgsForLsPositionalTargets:
@@ -170,25 +190,7 @@ class TestGetArgsForLsPositionalTargets:
             *_OUTPUT,
         ]
 
-    def test_target_after_dropped_boolean_flag_is_kept(self):
-        assert get_args_for_ls(("--full-refresh", "models/a.sql")) == [
-            "ls",
-            *_RESOURCE_TYPES,
-            "--select",
-            "models/a.sql",
-            *_OUTPUT,
-        ]
-
-    def test_target_after_dropped_equals_form_is_kept(self):
-        assert get_args_for_ls(("--threads=8", "models/a.sql")) == [
-            "ls",
-            *_RESOURCE_TYPES,
-            "--select",
-            "models/a.sql",
-            *_OUTPUT,
-        ]
-
-    def test_target_after_kept_single_value_flag_becomes_select(self):
+    def test_target_after_single_value_flag_becomes_select(self):
         assert get_args_for_ls(("-t", "prod", "models/a.sql")) == [
             "ls",
             *_RESOURCE_TYPES,
@@ -199,28 +201,31 @@ class TestGetArgsForLsPositionalTargets:
             *_OUTPUT,
         ]
 
-    def test_target_after_kept_boolean_flag_becomes_select(self):
-        assert get_args_for_ls(("--defer", "models/a.sql")) == [
-            "ls",
-            *_RESOURCE_TYPES,
-            "--defer",
-            "--select",
-            "models/a.sql",
-            *_OUTPUT,
-        ]
+    def test_target_after_boolean_or_equals_form_becomes_select(self):
+        for args, kept in (
+            (("--defer", "models/a.sql"), ["--defer"]),
+            (("--target=prod", "models/a.sql"), ["--target=prod"]),
+            (("--threads=8", "models/a.sql"), []),
+        ):
+            assert get_args_for_ls(args) == [
+                "ls",
+                *_RESOURCE_TYPES,
+                *kept,
+                "--select",
+                "models/a.sql",
+                *_OUTPUT,
+            ]
 
     def test_negative_number_is_a_value_not_a_flag(self):
-        assert get_args_for_ls(("--limit", "-1", "models/a.sql")) == [
+        assert get_args_for_ls(("--limit", "-1", "-s", "x")) == [
             "ls",
             *_RESOURCE_TYPES,
-            "--limit",
-            "-1",
-            "--select",
-            "models/a.sql",
+            "-s",
+            "x",
             *_OUTPUT,
         ]
 
-    def test_tokens_after_kept_flags_pass_through(self):
+    def test_tokens_after_variadic_flags_stay_its_values(self):
         assert get_args_for_ls(("--select", "a", "b")) == [
             "ls",
             *_RESOURCE_TYPES,
@@ -230,34 +235,39 @@ class TestGetArgsForLsPositionalTargets:
             *_OUTPUT,
         ]
 
+    def test_tokens_after_dropped_flags_are_dropped(self):
+        """We can't tell a dropped flag's value from a target; dropping it at worst
+        makes ls select more than the run, never less."""
+        assert get_args_for_ls(("--sampled", "a", "b", "-s", "x")) == [
+            "ls",
+            *_RESOURCE_TYPES,
+            "-s",
+            "x",
+            *_OUTPUT,
+        ]
 
-def test_value_and_no_value_flag_sets_are_disjoint():
-    assert not (_DROPPED_FLAGS_WITHOUT_VALUE & _DROPPED_FLAGS_WITH_VALUE)
 
-
-def test_stripped_flags_cover_every_build_only_option_in_installed_dbt():
-    """Fails when a dbt bump adds a build/run/test option that ls lacks. dbt 2.x
-    has no click command tree to compare against, so this only runs on 1.x."""
+def test_allowlisted_flags_match_installed_dbt_ls():
+    """On dbt 1.x, every allowlisted flag that build/run/test take must be taken by
+    ls too, with the same arity. dbt 2.x has no click tree; checked by hand."""
     cli = pytest.importorskip("dbt.cli.main").cli
     commands = getattr(cli, "commands", None)
     if commands is None:
         pytest.skip("installed dbt has no click command tree")
 
-    def opts(name: str) -> set[str]:
-        return {o for p in commands[name].params for o in (*p.opts, *p.secondary_opts)}
+    def params(name: str) -> dict:
+        return {
+            o: p for p in commands[name].params for o in (*p.opts, *p.secondary_opts)
+        }
 
-    build_only = (opts("build") | opts("run") | opts("test")) - opts("list")
-    assert build_only <= DBT_LS_ARGS_NOT_ACCEPTED
-
-    # A bare token after a dropped flag is its value or a positional target,
-    # decided by which set the flag is in, so that has to match click.
-    for name in ("build", "run", "test"):
-        for param in commands[name].params:
-            for opt in (*param.opts, *param.secondary_opts):
-                if opt in build_only:
-                    expected = (
-                        _DROPPED_FLAGS_WITHOUT_VALUE
-                        if getattr(param, "is_flag", False)
-                        else _DROPPED_FLAGS_WITH_VALUE
-                    )
-                    assert opt in expected, opt
+    run_opts = params("build") | params("run") | params("test")
+    ls_params = params("list")
+    for flag in LS_FLAGS & run_opts.keys():
+        assert flag in ls_params, flag
+        param = ls_params[flag]
+        if getattr(param, "is_flag", False):
+            assert flag in _LS_FLAGS_WITHOUT_VALUE, flag
+        elif getattr(param, "multiple", False) or param.nargs != 1:
+            assert flag in _LS_FLAGS_WITH_VALUES, flag
+        else:
+            assert flag in _LS_FLAGS_WITH_ONE_VALUE, flag

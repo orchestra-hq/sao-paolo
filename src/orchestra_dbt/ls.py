@@ -7,100 +7,43 @@ from .constants import RESOURCE_TYPES_TO_LS
 from .logger import log_error, log_info, log_warn
 from .utils import load_json
 
-# Build/run/test flags dbt ls rejects ("No such option" on 1.x, "unexpected
-# argument" on 2.x); the 1.x ones are checked in test_ls.py against the installed
-# click command tree, the 2.x-only ones are listed by hand below. Split by whether
-# the flag takes a value, so a bare token after a dropped flag is known to be
-# either that flag's value or a positional node target.
-_DROPPED_FLAGS_WITHOUT_VALUE = {
-    "--empty",
-    "--no-empty",
-    "--export-saved-queries",
-    "--no-export-saved-queries",
-    "--full-refresh",
-    "-f",
-    "--include-saved-query",
-    "--no-include-saved-query",
-    "--show",
-    "--store-failures",
-    # dbt 2.x only.
-    "--batch-tests",
-    "--no-batch-tests",
-    "--force-node-selection",
-    "--generate-info-schema",
-    "--skip-checks",
-    "--skip-redundant-tests",
+# The user's build/run/test args that `dbt ls` gets, so it selects the same nodes:
+# selection, state and project/profile options. Everything else is dropped, so a
+# flag a new dbt release adds to build/run/test can't break `ls`. Each entry is
+# accepted by `ls` on every dbt version whose build/run/test accept it.
+_LS_FLAGS_WITH_VALUES = {  # variadic: every following bare token is a value
+    "-s",
+    "--select",
+    "-m",
+    "--models",
+    "--model",
+    "--exclude",
+    "--resource-type",
+    "--resource-types",
+    "--exclude-resource-type",
+    "--exclude-resource-types",
 }
-_DROPPED_FLAGS_WITH_VALUE = {
-    "--event-time-end",
-    "--event-time-start",
-    "--sample",
-    "--sqlparse",
-    "--threads",
-    # dbt 2.x only.
-    "--info-schema-dir",
-    # ls takes --output too, but only some of build's values (not e.g. `table`);
-    # get_args_for_ls appends its own `--output json` anyway.
-    "--output",
-    "--run-cache-mode",
-    "--sampled",
-    "--state-mode",
-    "--static-analysis",
-    "--with-sample",
-}
-_VARIADIC_FLAGS = {"--sampled"}
-# Single-value options dbt 2.x `test` and `ls` both take (from dbt-oss 2.0.11's
-# --help), so a bare token after one value is a positional target again. Kept
-# flags not listed here (variadics like --select, unknowns) leave later bare
-# tokens alone, as dbt itself reads them as that flag's values.
-_KEPT_FLAGS_WITH_ONE_VALUE = {
-    "--compute",
-    "--feature",
-    "--host",
+_LS_FLAGS_WITH_ONE_VALUE = {
+    "--selector",
     "--indirect-selection",
-    "--invocation-id",
-    "--limit",
-    "--log-format",
-    "--log-format-file",
-    "--log-level",
-    "--log-level-file",
-    "--log-path",
-    "--maximum-seed-size-mib",
-    "--metadata-dir",
-    "--otel-file-name",
-    "--otel-parquet-file-name",
-    "--packages-install-path",
-    "--parent-span-id",
-    "--port",
+    "--state",
+    "--defer-state",
+    "-t",
+    "--target",
     "--profile",
     "--profiles-dir",
     "--project-dir",
-    "--selector",
-    "--state",
-    "--target",
-    "-t",
     "--target-path",
+    "--packages-install-path",
     "--vars",
 }
-# Boolean options dbt 2.x `test` and `ls` both take.
-_KEPT_FLAGS_WITHOUT_VALUE = {
+_LS_FLAGS_WITHOUT_VALUE = {
     "--defer",
-    "--dirty",
-    "--manage-state",
-    "--no-manage-state",
-    "--no-send-anonymous-usage-stats",
-    "--no-version-check",
-    "--require-hub-verified-downloads",
-    "--send-anonymous-usage-stats",
-    "--use-v2-compatible-package-downloads",
-    "--write-catalog",
-    "--write-json",
-    "--debug",
-    "-d",
-    "--quiet",
-    "-q",
+    "--no-defer",
+    "--favor-state",
+    "--no-favor-state",
 }
-DBT_LS_ARGS_NOT_ACCEPTED = _DROPPED_FLAGS_WITHOUT_VALUE | _DROPPED_FLAGS_WITH_VALUE
+LS_FLAGS = _LS_FLAGS_WITH_VALUES | _LS_FLAGS_WITH_ONE_VALUE | _LS_FLAGS_WITHOUT_VALUE
 
 
 class NodesToRun(NamedTuple):
@@ -128,37 +71,33 @@ def get_args_for_ls(user_args: tuple) -> list[str]:
         "-q",
     ]
 
-    # Drop unaccepted flags plus their values. dbt 2.x `test` also takes positional
-    # node targets ("same as --select node_1 ... node_n"), which ls rejects, so a
-    # bare token that isn't a flag's value becomes `--select <token>`.
+    # Keep only LS_FLAGS and their values. dbt 2.x `test` also takes positional
+    # node targets ("same as --select node_1 ... node_n"), which ls rejects, so
+    # they become `--select <target>`. After a dropped flag we can't tell its value
+    # from a target, so a bare token there is dropped as the flag's value.
     list_user_args: list[str] = []
-    next_bare: Literal["target", "keep_one", "keep_all", "drop_one", "drop_all"]
-    next_bare = "target"
+    next_bare: Literal["target", "keep", "keep_one", "drop"] = "target"
     for user_arg in user_args:
         # A negative number (`--limit -1`) is a value, not a flag.
         if user_arg.startswith("-") and not user_arg[1:2].isdigit():
             flag, has_inline_value = user_arg.split("=", 1)[0], "=" in user_arg
-            if flag not in DBT_LS_ARGS_NOT_ACCEPTED:
-                list_user_args.append(user_arg)
-                if has_inline_value or flag in _KEPT_FLAGS_WITHOUT_VALUE:
-                    next_bare = "target"
-                elif flag in _KEPT_FLAGS_WITH_ONE_VALUE:
-                    next_bare = "keep_one"
-                else:
-                    next_bare = "keep_all"
-            elif has_inline_value or flag in _DROPPED_FLAGS_WITHOUT_VALUE:
+            if flag not in LS_FLAGS:
+                next_bare = "target" if has_inline_value else "drop"
+                continue
+            list_user_args.append(user_arg)
+            if has_inline_value or flag in _LS_FLAGS_WITHOUT_VALUE:
                 next_bare = "target"
+            elif flag in _LS_FLAGS_WITH_ONE_VALUE:
+                next_bare = "keep_one"
             else:
-                next_bare = "drop_all" if flag in _VARIADIC_FLAGS else "drop_one"
+                next_bare = "keep"
         elif next_bare == "target":
             list_user_args += ["--select", user_arg]
-        elif next_bare in ("keep_one", "keep_all"):
+        elif next_bare in ("keep", "keep_one"):
             list_user_args.append(user_arg)
             if next_bare == "keep_one":
                 next_bare = "target"
-        elif next_bare == "drop_one":
-            next_bare = "target"
-        # drop_all: a variadic's further values, dropped with it.
+        # "drop": the value of a dropped flag (or, rarely, a target after it).
 
     return command_args + resource_type_args + list_user_args + output_args
 
