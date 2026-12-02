@@ -47,6 +47,19 @@ class TestGetArgsForLsStripsUnacceptedFlags:
                 *_OUTPUT,
             ]
 
+    def test_strips_dbt2_batch_tests(self):
+        """dbt 2.x's ls errors with "unexpected argument '--batch-tests'"."""
+        for flag in ("--batch-tests", "--no-batch-tests"):
+            assert get_args_for_ls(("-s", "x", flag, "-t", "prod")) == [
+                "ls",
+                *_RESOURCE_TYPES,
+                "-s",
+                "x",
+                "-t",
+                "prod",
+                *_OUTPUT,
+            ]
+
     def test_strips_value_flags_with_their_value(self):
         assert get_args_for_ls(("--threads", "8", "--select", "x")) == [
             "ls",
