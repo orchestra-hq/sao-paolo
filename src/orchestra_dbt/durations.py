@@ -1,4 +1,3 @@
-import math
 import re
 
 # Units dbt accepts for lag_tolerance, in nanoseconds (case-sensitive: M is months).
@@ -38,4 +37,4 @@ def parse_lag_tolerance_seconds(value: str | int | dict) -> int:
 
 def parse_lag_tolerance_minutes(value: str | int | dict) -> int:
     """Whole minutes from a dbt `lag_tolerance`, rounding sub-minute values up."""
-    return math.ceil(parse_lag_tolerance_seconds(value) / 60)
+    return -(-parse_lag_tolerance_seconds(value) // 60)  # integer ceil

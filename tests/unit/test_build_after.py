@@ -118,7 +118,15 @@ class TestParseFreshnessConfig:
 
 class TestParseLagTolerance:
     @pytest.mark.parametrize(
-        "value, minutes", [("0s", 0), ("30s", 1), ("45m", 45), ("90s", 2), ("4h", 240)]
+        "value, minutes",
+        [
+            ("0s", 0),
+            ("30s", 1),
+            ("45m", 45),
+            ("90s", 2),
+            ("4h", 240),
+            (f"{10**400}s", 10**400 // 60 + 1),
+        ],
     )
     def test_minutes_round_up(self, value: str, minutes: int):
         assert parse_lag_tolerance_minutes(value) == minutes
