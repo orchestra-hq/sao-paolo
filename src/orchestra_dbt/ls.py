@@ -1,4 +1,5 @@
 import json
+import math
 from pathlib import Path
 from typing import NamedTuple
 
@@ -7,41 +8,37 @@ from .constants import RESOURCE_TYPES_TO_LS
 from .logger import log_error, log_info, log_warn
 from .utils import load_json
 
-# Build/run/test flags dbt ls rejects ("No such option" on 1.x, "unexpected
-# argument" on 2.x); the 1.x ones are checked in test_ls.py against the installed
-# click command tree, the 2.x-only ones are listed by hand below.
-DBT_LS_ARGS_NOT_ACCEPTED = {
-    "--empty",
-    "--no-empty",
-    "--event-time-end",
-    "--event-time-start",
-    "--export-saved-queries",
-    "--no-export-saved-queries",
-    "--full-refresh",
-    "-f",
-    "--include-saved-query",
-    "--no-include-saved-query",
-    "--sample",
-    "--show",
-    "--sqlparse",
-    "--store-failures",
-    "--threads",
-    # dbt 2.x only; its build/run/test args carry these, its list args do not.
-    "--batch-tests",
-    "--no-batch-tests",
-    "--force-node-selection",
-    "--generate-info-schema",
-    "--info-schema-dir",
-    # ls takes --output too, but not all of build's values (e.g. `table`);
-    # get_args_for_ls appends its own `--output json` anyway.
-    "--output",
-    "--run-cache-mode",
-    "--sampled",
-    "--skip-checks",
-    "--skip-redundant-tests",
-    "--state-mode",
-    "--static-analysis",
-    "--with-sample",
+# Flags passed through to `dbt ls` -> number of values each takes. Others are dropped.
+MANY = math.inf
+LS_FLAGS: dict[str, float] = {
+    **dict.fromkeys(["-s", "--select", "-m", "--models", "--model", "--exclude"], MANY),
+    **dict.fromkeys(
+        [
+            "--resource-type",
+            "--resource-types",
+            "--exclude-resource-type",
+            "--exclude-resource-types",
+        ],
+        MANY,
+    ),
+    **dict.fromkeys(
+        [
+            "--selector",
+            "--indirect-selection",
+            "--state",
+            "--defer-state",
+            "-t",
+            "--target",
+            "--profile",
+            "--profiles-dir",
+            "--project-dir",
+            "--target-path",
+            "--packages-install-path",
+            "--vars",
+        ],
+        1,
+    ),
+    **dict.fromkeys(["--defer", "--no-defer", "--favor-state", "--no-favor-state"], 0),
 }
 
 
@@ -70,14 +67,25 @@ def get_args_for_ls(user_args: tuple) -> list[str]:
         "-q",
     ]
 
-    # Drop unaccepted flags plus their values (no positionals, so bare tokens are values).
-    list_user_args = []
-    dropping = False
-    for user_arg in user_args:
-        if user_arg.startswith("-"):
-            dropping = user_arg.split("=", 1)[0] in DBT_LS_ARGS_NOT_ACCEPTED
-        if not dropping:
-            list_user_args.append(user_arg)
+    # dbt 2.x positional targets become `--select`; values of dropped flags are dropped.
+    list_user_args: list[str] = []
+    keep, values_left = False, 0.0
+    for arg in user_args:
+        # Negative numbers are values.
+        if not arg.startswith("-") or arg[1:2].isdigit():
+            if not values_left:
+                list_user_args += ["--select", arg]
+                continue
+            if keep:
+                list_user_args.append(arg)
+            values_left -= 1
+            continue
+        # `--flag=value` or `-tprod`.
+        flag = arg.split("=", 1)[0] if arg.startswith("--") else arg[:2]
+        keep = flag in LS_FLAGS
+        if keep:
+            list_user_args.append(arg)
+        values_left = 0 if flag != arg else LS_FLAGS.get(flag, MANY)
 
     return command_args + resource_type_args + list_user_args + output_args
 
