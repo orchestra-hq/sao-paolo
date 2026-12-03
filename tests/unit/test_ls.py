@@ -2,10 +2,8 @@ import pytest
 
 from src.orchestra_dbt.constants import RESOURCE_TYPES_TO_LS
 from src.orchestra_dbt.ls import (
-    _LS_FLAGS_WITH_ONE_VALUE,
-    _LS_FLAGS_WITH_VALUES,
-    _LS_FLAGS_WITHOUT_VALUE,
     LS_FLAGS,
+    MANY,
     get_args_for_ls,
 )
 
@@ -273,12 +271,12 @@ def test_allowlisted_flags_match_installed_dbt_ls():
 
     run_opts = params("build") | params("run") | params("test")
     ls_params = params("list")
-    for flag in LS_FLAGS & run_opts.keys():
+    for flag in LS_FLAGS.keys() & run_opts.keys():
         assert flag in ls_params, flag
         param = ls_params[flag]
         if getattr(param, "is_flag", False):
-            assert flag in _LS_FLAGS_WITHOUT_VALUE, flag
+            assert LS_FLAGS[flag] == 0, flag
         elif getattr(param, "multiple", False) or param.nargs != 1:
-            assert flag in _LS_FLAGS_WITH_VALUES, flag
+            assert LS_FLAGS[flag] == MANY, flag
         else:
-            assert flag in _LS_FLAGS_WITH_ONE_VALUE, flag
+            assert LS_FLAGS[flag] == 1, flag

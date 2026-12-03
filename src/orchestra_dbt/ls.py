@@ -1,49 +1,48 @@
 import json
+import math
 from pathlib import Path
-from typing import Literal, NamedTuple
+from typing import NamedTuple
 
 from .compatibility import dbt_core_import_error_message
 from .constants import RESOURCE_TYPES_TO_LS
 from .logger import log_error, log_info, log_warn
 from .utils import load_json
 
-# The user's build/run/test args that `dbt ls` gets, so it selects the same nodes:
-# selection, state and project/profile options. Everything else is dropped, so a
-# flag a new dbt release adds to build/run/test can't break `ls`. Each entry is
-# accepted by `ls` on every dbt version whose build/run/test accept it.
-_LS_FLAGS_WITH_VALUES = {  # variadic: every following bare token is a value
-    "-s",
-    "--select",
-    "-m",
-    "--models",
-    "--model",
-    "--exclude",
-    "--resource-type",
-    "--resource-types",
-    "--exclude-resource-type",
-    "--exclude-resource-types",
+# The user's build/run/test flags that `dbt ls` gets, so it selects the same nodes,
+# mapped to how many values follow each. Everything else is dropped, so a flag a
+# new dbt release adds to build/run/test can't break `ls`. Each entry is accepted
+# by `ls` on every dbt version whose build/run/test accept it.
+MANY = math.inf
+LS_FLAGS: dict[str, float] = {
+    **dict.fromkeys(["-s", "--select", "-m", "--models", "--model", "--exclude"], MANY),
+    **dict.fromkeys(
+        [
+            "--resource-type",
+            "--resource-types",
+            "--exclude-resource-type",
+            "--exclude-resource-types",
+        ],
+        MANY,
+    ),
+    **dict.fromkeys(
+        [
+            "--selector",
+            "--indirect-selection",
+            "--state",
+            "--defer-state",
+            "-t",
+            "--target",
+            "--profile",
+            "--profiles-dir",
+            "--project-dir",
+            "--target-path",
+            "--packages-install-path",
+            "--vars",
+        ],
+        1,
+    ),
+    **dict.fromkeys(["--defer", "--no-defer", "--favor-state", "--no-favor-state"], 0),
 }
-_LS_FLAGS_WITH_ONE_VALUE = {
-    "--selector",
-    "--indirect-selection",
-    "--state",
-    "--defer-state",
-    "-t",
-    "--target",
-    "--profile",
-    "--profiles-dir",
-    "--project-dir",
-    "--target-path",
-    "--packages-install-path",
-    "--vars",
-}
-_LS_FLAGS_WITHOUT_VALUE = {
-    "--defer",
-    "--no-defer",
-    "--favor-state",
-    "--no-favor-state",
-}
-LS_FLAGS = _LS_FLAGS_WITH_VALUES | _LS_FLAGS_WITH_ONE_VALUE | _LS_FLAGS_WITHOUT_VALUE
 
 
 class NodesToRun(NamedTuple):
@@ -73,34 +72,26 @@ def get_args_for_ls(user_args: tuple) -> list[str]:
 
     # Keep only LS_FLAGS and their values. dbt 2.x `test` also takes positional
     # node targets ("same as --select node_1 ... node_n"), which ls rejects, so
-    # they become `--select <target>`. After a dropped flag we can't tell its value
-    # from a target, so a bare token there is dropped as the flag's value.
+    # they become `--select <target>`. A dropped flag's arity is unknown, so every
+    # bare token after it is dropped too (this can only widen the selection).
     list_user_args: list[str] = []
-    next_bare: Literal["target", "keep", "keep_one", "drop"] = "target"
-    for user_arg in user_args:
+    keep, values_left = False, 0.0  # for the bare tokens after the last flag
+    for arg in user_args:
         # A negative number (`--limit -1`) is a value, not a flag.
-        if user_arg.startswith("-") and not user_arg[1:2].isdigit():
-            flag, has_inline_value = user_arg.split("=", 1)[0], "=" in user_arg
-            # Attached short form, e.g. `-tprod` or `-smodel_a`.
-            if not user_arg.startswith("--") and len(user_arg) > 2:
-                flag, has_inline_value = user_arg[:2], True
-            if flag not in LS_FLAGS:
-                next_bare = "target" if has_inline_value else "drop"
+        if not arg.startswith("-") or arg[1:2].isdigit():
+            if not values_left:
+                list_user_args += ["--select", arg]
                 continue
-            list_user_args.append(user_arg)
-            if has_inline_value or flag in _LS_FLAGS_WITHOUT_VALUE:
-                next_bare = "target"
-            elif flag in _LS_FLAGS_WITH_ONE_VALUE:
-                next_bare = "keep_one"
-            else:
-                next_bare = "keep"
-        elif next_bare == "target":
-            list_user_args += ["--select", user_arg]
-        elif next_bare in ("keep", "keep_one"):
-            list_user_args.append(user_arg)
-            if next_bare == "keep_one":
-                next_bare = "target"
-        # "drop": the value of a dropped flag (or, rarely, a target after it).
+            if keep:
+                list_user_args.append(arg)
+            values_left -= 1
+            continue
+        # `--flag=value`, or an attached short form like `-tprod`.
+        flag = arg.split("=", 1)[0] if arg.startswith("--") else arg[:2]
+        keep = flag in LS_FLAGS
+        if keep:
+            list_user_args.append(arg)
+        values_left = 0 if flag != arg else LS_FLAGS.get(flag, MANY)
 
     return command_args + resource_type_args + list_user_args + output_args
 
