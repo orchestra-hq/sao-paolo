@@ -30,6 +30,7 @@ from src.orchestra_dbt.state import (
     StateSaveError,
     _load_run_results,
     load_state,
+    migrate_stored_checksums,
     save_state,
     update_state,
 )
@@ -1542,9 +1543,11 @@ class TestChecksumMigrationWriteBack:
                 ]
             },
         )
-        updated = update_state(state, dag, SourceFreshness(sources={}), tmp_path)
+        built = update_state(state, dag, SourceFreshness(sources={}), tmp_path)
+        migrations = migrate_stored_checksums(state, dag, built)
 
-        assert updated == {"model.proj.built", "model.proj.reused", "model.proj.edited"}
+        assert built == {"model.proj.built", "model.proj.edited"}
+        assert migrations == {"model.proj.reused": v1("select 2")}
         assert {k: v.checksum for k, v in state.state.items()} == {
             "model.proj.built": "native_built",
             "model.proj.reused": "native_reused",
@@ -1568,11 +1571,7 @@ class TestChecksumMigrationWriteBack:
             assert node.freshness == Freshness.CLEAN
             assert not node.stored_checksum_outdated
 
-    @patch("src.orchestra_dbt.state.load_json")
-    def test_reused_node_without_outdated_checksum_is_not_written(
-        self, mock_load_json, tmp_path
-    ):
-        mock_load_json.return_value = {"results": []}
+    def test_reused_node_without_outdated_checksum_is_not_written(self):
         stored = StateItem(
             last_updated=datetime(2024, 1, 1, tzinfo=UTC), checksum="c", sources={}
         )
@@ -1593,5 +1592,63 @@ class TestChecksumMigrationWriteBack:
             edges=[],
         )
 
-        assert update_state(state, dag, SourceFreshness(sources={}), tmp_path) == set()
+        assert migrate_stored_checksums(state, dag, set()) == {}
         assert state.state == {"m": stored}
+
+    def test_file_backend_merges_only_the_migrated_checksum(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path
+    ):
+        p = tmp_path / "st.json"
+        p.write_text('{"state": {}}', encoding="utf-8")
+        monkeypatch.chdir(tmp_path)
+        monkeypatch.delenv("ORCHESTRA_API_KEY", raising=False)
+        monkeypatch.setenv("ORCHESTRA_STATE_FILE", str(p))
+
+        loaded_at = datetime(2024, 1, 1, tzinfo=UTC)
+        concurrent_at = datetime(2024, 1, 2, tzinfo=UTC)
+        # A concurrent run has since rebuilt `rebuilt` and refreshed `unchanged`'s
+        # sources without touching its (still v1) checksum.
+        save_state(
+            StateApiModel(
+                state={
+                    "unchanged": StateItem(
+                        last_updated=concurrent_at,
+                        checksum="v1-unchanged",
+                        sources={"source.s": concurrent_at},
+                    ),
+                    "rebuilt": StateItem(
+                        last_updated=concurrent_at, checksum="native-new", sources={}
+                    ),
+                }
+            ),
+            updated_asset_external_ids={"unchanged", "rebuilt"},
+            settings=_SETTINGS,
+        )
+
+        # This run loaded the older state and migrated both checksums in memory.
+        in_memory = StateApiModel(
+            state={
+                "unchanged": StateItem(
+                    last_updated=loaded_at, checksum="native-unchanged", sources={}
+                ),
+                "rebuilt": StateItem(
+                    last_updated=loaded_at, checksum="native-old", sources={}
+                ),
+            }
+        )
+        save_state(
+            in_memory,
+            updated_asset_external_ids=set(),
+            settings=_SETTINGS,
+            checksum_migrations={"unchanged": "v1-unchanged", "rebuilt": "v1-rebuilt"},
+        )
+
+        merged = load_state(_SETTINGS).state
+        # Only the checksum moves; the concurrent run's metadata is kept.
+        assert merged["unchanged"] == StateItem(
+            last_updated=concurrent_at,
+            checksum="native-unchanged",
+            sources={"source.s": concurrent_at},
+        )
+        # The entry no longer holds the old checksum, so it is left alone.
+        assert merged["rebuilt"].checksum == "native-new"

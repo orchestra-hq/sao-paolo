@@ -16,6 +16,7 @@ __all__ = [
     "StateSaveError",
     "get_last_updated_from_run_results",
     "load_state",
+    "migrate_stored_checksums",
     "save_state",
     "update_state",
 ]
@@ -40,6 +41,7 @@ def save_state(
     state: StateApiModel,
     updated_asset_external_ids: set[str],
     settings: OrchestraDbtSettings,
+    checksum_migrations: dict[str, str] | None = None,
 ) -> None:
     """Save only this run's updated nodes, leaving every other stored node as it is.
 
@@ -48,10 +50,16 @@ def save_state(
     re-read at save time, or a concurrent run's writes would be reverted. That
     re-read is unfiltered, so other integration accounts' entries in a shared
     file are kept.
+
+    `checksum_migrations` (from `migrate_stored_checksums`) maps asset IDs to
+    their previous stored checksum. File backends change only those entries'
+    checksum, and only while the re-read entry still holds that previous
+    checksum, so a concurrent run's newer entry is kept.
     """
+    checksum_migrations = checksum_migrations or {}
     updates = {
         asset_external_id: state.state[asset_external_id]
-        for asset_external_id in updated_asset_external_ids
+        for asset_external_id in updated_asset_external_ids | checksum_migrations.keys()
         if asset_external_id in state.state
     }
     if not updates:
@@ -66,7 +74,18 @@ def save_state(
         raise StateSaveError(
             f"Refusing to save: could not load latest state to merge onto: {e}"
         )
-    latest.state.update(updates)
+    for asset_external_id, item in updates.items():
+        if asset_external_id not in checksum_migrations:
+            latest.state[asset_external_id] = item
+            continue
+        latest_item = latest.state.get(asset_external_id)
+        if (
+            latest_item is not None
+            and latest_item.checksum == checksum_migrations[asset_external_id]
+        ):
+            latest.state[asset_external_id] = latest_item.model_copy(
+                update={"checksum": item.checksum}
+            )
     backend.save(latest)
 
 
@@ -90,22 +109,6 @@ def get_last_updated_from_run_results(
     return None
 
 
-def _migrate_stored_checksum(state: StateApiModel, node: MaterialisationNode) -> bool:
-    """Rewrite a stored checksum from an earlier formula to the current one.
-
-    For nodes this run didn't build (reused, or failed): their model is
-    unchanged, so only the checksum moves and `last_updated` / `sources` stay.
-    Returns whether state changed.
-    """
-    stored = state.state.get(node.asset_external_id)
-    if not node.stored_checksum_outdated or stored is None:
-        return False
-    state.state[node.asset_external_id] = stored.model_copy(
-        update={"checksum": node.checksum}
-    )
-    return True
-
-
 def update_state(
     state: StateApiModel,
     parsed_dag: ParsedDag,
@@ -122,8 +125,6 @@ def update_state(
             node_id, target_dir
         )
         if not last_updated_from_run_results:
-            if _migrate_stored_checksum(state, materialisation_node):
-                updated_asset_external_ids.add(materialisation_node.asset_external_id)
             continue
 
         sources_dict: dict[str, datetime] = {}
@@ -144,3 +145,31 @@ def update_state(
         updated_asset_external_ids.add(materialisation_node.asset_external_id)
 
     return updated_asset_external_ids
+
+
+def migrate_stored_checksums(
+    state: StateApiModel, parsed_dag: ParsedDag, skip_asset_external_ids: set[str]
+) -> dict[str, str]:
+    """Rewrite stored checksums from an earlier formula to the current one.
+
+    For nodes this run didn't write (reused, or failed to build): their model is
+    unchanged, so only the checksum moves and `last_updated` / `sources` stay.
+    Returns each migrated asset's previous stored checksum, for `save_state`.
+    """
+    previous_checksums: dict[str, str] = {}
+    for node in parsed_dag.nodes.values():
+        if not isinstance(node, MaterialisationNode):
+            continue
+        asset_external_id = node.asset_external_id
+        stored = state.state.get(asset_external_id)
+        if (
+            not node.stored_checksum_outdated
+            or stored is None
+            or asset_external_id in skip_asset_external_ids
+        ):
+            continue
+        previous_checksums[asset_external_id] = stored.checksum
+        state.state[asset_external_id] = stored.model_copy(
+            update={"checksum": node.checksum}
+        )
+    return previous_checksums

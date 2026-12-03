@@ -39,6 +39,7 @@ from .state import (
     StateLoadError,
     StateSaveError,
     load_state,
+    migrate_stored_checksums,
     save_state,
     update_state,
 )
@@ -108,11 +109,15 @@ def _complete_run(
         source_freshness=source_freshness,
         target_dir=target_dir,
     )
+    checksum_migrations = migrate_stored_checksums(
+        state, parsed_dag, skip_asset_external_ids=updated_asset_external_ids
+    )
     try:
         save_state(
             state=state,
             updated_asset_external_ids=updated_asset_external_ids,
             settings=settings,
+            checksum_migrations=checksum_migrations,
         )
     except StateSaveError as e:
         # A save failure is only fatal if we had good state to begin with. If the
