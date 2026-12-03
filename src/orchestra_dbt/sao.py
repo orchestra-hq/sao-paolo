@@ -90,7 +90,12 @@ def should_mark_dirty_from_single_upstream(
                 if sla_seconds % 60 == 0
                 else f"{sla_seconds} seconds"
             )
-            reason = f"Model still within freshness config of {window}. Last updated {int(seconds_since_last_updated / 60)} minutes ago."
+            elapsed = (
+                f"{int(seconds_since_last_updated / 60)} minutes"
+                if sla_seconds % 60 == 0
+                else f"{int(seconds_since_last_updated)} seconds"
+            )
+            reason = f"Model still within freshness config of {window}. Last updated {elapsed} ago."
             if current_node.freshness_config.inherited_from:
                 reason += f" Config inherited from {current_node.freshness_config.inherited_from}."
             return (False, reason)
