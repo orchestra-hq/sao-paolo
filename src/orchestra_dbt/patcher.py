@@ -1,5 +1,4 @@
 import json
-import math
 import os
 import re
 from datetime import datetime
@@ -15,7 +14,7 @@ from .utils import load_yaml, save_yaml
 def patch_file(
     file_path: Path,
     reason: str,
-    freshness_seconds: int | None,
+    freshness: int | None,
     last_updated: datetime | None,
 ) -> None:
     """
@@ -26,8 +25,7 @@ def patch_file(
         tags=[{ORCHESTRA_REUSED_NODE}],
         meta={
           'orchestra_reused_reason': '{reason}',
-          'orchestra_freshness': '{whole minutes, rounded up}',
-          'orchestra_freshness_seconds': '{freshness_seconds}',
+          'orchestra_freshness': '{freshness}',
           'orchestra_last_updated': '{last_updated}'
         }
       )
@@ -38,9 +36,8 @@ def patch_file(
     meta_dict: dict[str, str | int] = {
         "orchestra_reused_reason": reason.replace("'", "").replace('"', "")
     }
-    if freshness_seconds is not None:
-        meta_dict["orchestra_freshness"] = math.ceil(freshness_seconds / 60)
-        meta_dict["orchestra_freshness_seconds"] = freshness_seconds
+    if freshness is not None:
+        meta_dict["orchestra_freshness"] = freshness
     if last_updated:
         meta_dict["orchestra_last_updated"] = last_updated.isoformat()
 
@@ -103,7 +100,7 @@ def patch_sql_files(
                 patch_file(
                     file_path=file,
                     reason=node.reason,
-                    freshness_seconds=node.freshness_config.sla_seconds,
+                    freshness=node.freshness_config.minutes_sla,
                     last_updated=node.last_updated,
                 )
             except Exception as e:

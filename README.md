@@ -282,7 +282,7 @@ config:
     build_after: {count: 4, period: hour, updates_on: all}
 ```
 
-- `state` keys take precedence, and each one falls back to `build_after` separately. An invalid `lag_tolerance` is logged and ignored.
+- `state` keys take precedence, and each one falls back to `build_after` separately. An invalid `lag_tolerance` is logged and ignored. Windows are whole minutes, so `30s` becomes 1 minute.
 - A model without a window inherits the smallest window of its children, as long as every child has one. If `default_lag_tolerance` is set (for example `45m`), the model gets the smaller of that and its children's smallest window.
 
 ### Resolving multiple backend state configurations

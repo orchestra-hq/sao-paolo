@@ -75,22 +75,19 @@ def should_mark_dirty_from_single_upstream(
             if upstream_freshness == Freshness.CLEAN:
                 reason = "Upstream node(s) being reused."
 
-    # An SLA (lag_tolerance / build_after) only holds a node back inside its window;
-    # it is not required for the catch-up comparison below.
-    sla_seconds = current_node.freshness_config.sla_seconds
-    if sla_seconds is not None:
-        seconds_since_last_updated = (
-            datetime.now(tz=current_node.last_updated.tzinfo)
-            - current_node.last_updated
-        ).total_seconds()
+    # An SLA (build_after) only holds a node back inside its freshness window; it is
+    # not required for the catch-up comparison below.
+    if current_node.freshness_config.minutes_sla:
+        minutes_since_last_updated: int = int(
+            (
+                datetime.now(tz=current_node.last_updated.tzinfo)
+                - current_node.last_updated
+            ).total_seconds()
+            / 60
+        )
 
-        if seconds_since_last_updated < sla_seconds:
-            window = (
-                f"{sla_seconds // 60} minutes"
-                if sla_seconds % 60 == 0
-                else f"{sla_seconds} seconds"
-            )
-            reason = f"Model still within freshness config of {window}. Last updated {int(seconds_since_last_updated / 60)} minutes ago."
+        if minutes_since_last_updated < current_node.freshness_config.minutes_sla:
+            reason = f"Model still within freshness config of {current_node.freshness_config.minutes_sla} minutes. Last updated {minutes_since_last_updated} minutes ago."
             if current_node.freshness_config.inherited_from:
                 reason += f" Config inherited from {current_node.freshness_config.inherited_from}."
             return (False, reason)
