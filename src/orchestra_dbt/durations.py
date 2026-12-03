@@ -33,8 +33,3 @@ def parse_lag_tolerance_seconds(value: str | int | dict) -> int:
     if total_ns % _SECOND:
         raise ValueError(f"Invalid lag_tolerance: {value!r} is not whole seconds")
     return total_ns // _SECOND
-
-
-def parse_lag_tolerance_minutes(value: str | int | dict) -> int:
-    """Whole minutes from a dbt `lag_tolerance`, rounding sub-minute values up."""
-    return -(-parse_lag_tolerance_seconds(value) // 60)  # integer ceil
