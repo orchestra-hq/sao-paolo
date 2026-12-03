@@ -8,10 +8,7 @@ from .constants import RESOURCE_TYPES_TO_LS
 from .logger import log_error, log_info, log_warn
 from .utils import load_json
 
-# The user's build/run/test flags that `dbt ls` gets, so it selects the same nodes,
-# mapped to how many values follow each. Everything else is dropped, so a flag a
-# new dbt release adds to build/run/test can't break `ls`. Each entry is accepted
-# by `ls` on every dbt version whose build/run/test accept it.
+# Flags passed through to `dbt ls` -> number of values each takes. Others are dropped.
 MANY = math.inf
 LS_FLAGS: dict[str, float] = {
     **dict.fromkeys(["-s", "--select", "-m", "--models", "--model", "--exclude"], MANY),
@@ -70,14 +67,11 @@ def get_args_for_ls(user_args: tuple) -> list[str]:
         "-q",
     ]
 
-    # Keep only LS_FLAGS and their values. dbt 2.x `test` also takes positional
-    # node targets ("same as --select node_1 ... node_n"), which ls rejects, so
-    # they become `--select <target>`. A dropped flag's arity is unknown, so every
-    # bare token after it is dropped too (this can only widen the selection).
+    # dbt 2.x positional targets become `--select`; values of dropped flags are dropped.
     list_user_args: list[str] = []
-    keep, values_left = False, 0.0  # for the bare tokens after the last flag
+    keep, values_left = False, 0.0
     for arg in user_args:
-        # A negative number (`--limit -1`) is a value, not a flag.
+        # Negative numbers are values.
         if not arg.startswith("-") or arg[1:2].isdigit():
             if not values_left:
                 list_user_args += ["--select", arg]
@@ -86,7 +80,7 @@ def get_args_for_ls(user_args: tuple) -> list[str]:
                 list_user_args.append(arg)
             values_left -= 1
             continue
-        # `--flag=value`, or an attached short form like `-tprod`.
+        # `--flag=value` or `-tprod`.
         flag = arg.split("=", 1)[0] if arg.startswith("--") else arg[:2]
         keep = flag in LS_FLAGS
         if keep:
