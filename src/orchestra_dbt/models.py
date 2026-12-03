@@ -59,6 +59,9 @@ class MaterialisationNode(Node):
     relation_name: str | None = None
     # Properties file as `<package>://<path from the package root>`; unset when none.
     patch_path: str | None = None
+    # Stored state holds this node's checksum under an earlier formula. It is
+    # rewritten to `checksum` after the run, even when the node is reused.
+    stored_checksum_outdated: bool = False
 
 
 class Edge(BaseModel):

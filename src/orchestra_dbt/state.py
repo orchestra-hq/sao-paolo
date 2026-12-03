@@ -90,6 +90,22 @@ def get_last_updated_from_run_results(
     return None
 
 
+def _migrate_stored_checksum(state: StateApiModel, node: MaterialisationNode) -> bool:
+    """Rewrite a stored checksum from an earlier formula to the current one.
+
+    For nodes this run didn't build (reused, or failed): their model is
+    unchanged, so only the checksum moves and `last_updated` / `sources` stay.
+    Returns whether state changed.
+    """
+    stored = state.state.get(node.asset_external_id)
+    if not node.stored_checksum_outdated or stored is None:
+        return False
+    state.state[node.asset_external_id] = stored.model_copy(
+        update={"checksum": node.checksum}
+    )
+    return True
+
+
 def update_state(
     state: StateApiModel,
     parsed_dag: ParsedDag,
@@ -106,6 +122,8 @@ def update_state(
             node_id, target_dir
         )
         if not last_updated_from_run_results:
+            if _migrate_stored_checksum(state, materialisation_node):
+                updated_asset_external_ids.add(materialisation_node.asset_external_id)
             continue
 
         sources_dict: dict[str, datetime] = {}

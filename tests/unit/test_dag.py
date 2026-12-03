@@ -26,6 +26,12 @@ MODEL_B_CHECKSUM = sha256(b"select 'b'").hexdigest()
 MODEL_C_CHECKSUM = sha256(b"select 'c'").hexdigest()
 
 
+@pytest.fixture(autouse=True)
+def dbt_v1(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Pin the engine: CI also runs these unit tests with dbt v2 installed."""
+    monkeypatch.setattr(dag_module, "is_dbt_v2", lambda: False)
+
+
 class TestCalculateFreshnessOnNode:
     def test_calculate_freshness_on_node_snapshot(self):
         assert calculate_freshness_on_node(
@@ -531,3 +537,137 @@ class TestConstructDag:
         node = dag.nodes["model.test_project.my_model"]
         assert isinstance(node, MaterialisationNode)
         assert node.relation_name == "my_model"
+
+
+def _state_item(checksum: str) -> StateItem:
+    return StateItem(
+        last_updated=datetime(2024, 1, 1, 12, 0, 0, tzinfo=UTC),
+        checksum=checksum,
+        sources={},
+    )
+
+
+class TestChecksumMigration:
+    """Stored v1-formula checksums migrate to dbt v2's native checksum without a
+    rebuild (ENG-12692)."""
+
+    def test_legacy_checksum_match_is_clean(self):
+        freshness, reason = calculate_freshness_on_node(
+            asset_external_id="m",
+            checksum="native",
+            state=StateApiModel(state={"m": _state_item("v1")}),
+            resource_type="model",
+            track_state=True,
+            from_external_package=False,
+            depends_on_nodes=[],
+            legacy_checksums=["v1"],
+        )
+        assert freshness == Freshness.CLEAN
+        assert "migrated" in reason
+
+    def test_no_legacy_match_is_dirty(self):
+        assert calculate_freshness_on_node(
+            asset_external_id="m",
+            checksum="native",
+            state=StateApiModel(state={"m": _state_item("edited")}),
+            resource_type="model",
+            track_state=True,
+            from_external_package=False,
+            depends_on_nodes=[],
+            legacy_checksums=["v1"],
+        ) == (Freshness.DIRTY, "Checksum changed since last run.")
+
+    def test_v1_state_is_clean_on_first_v2_run_and_flagged_for_migration(
+        self, monkeypatch: pytest.MonkeyPatch, sample_manifest: dict, dag_paths
+    ) -> None:
+        monkeypatch.setattr(dag_module, "is_dbt_v2", lambda: True)
+        monkeypatch.setattr(dag_module, "load_json", lambda _: sample_manifest)
+        state = StateApiModel(
+            state={
+                "model.test_project.model_a": _state_item(MODEL_A_CHECKSUM),
+                "model.test_project.model_c": _state_item(MODEL_C_CHECKSUM),
+            }
+        )
+
+        dag = construct_dag(
+            SourceFreshness(sources={}), state, OrchestraDbtSettings(), **dag_paths
+        )
+
+        for node_id, native in (
+            ("model.test_project.model_a", "def456"),
+            ("model.test_project.model_c", "456"),
+        ):
+            node = dag.nodes[node_id]
+            assert isinstance(node, MaterialisationNode)
+            assert node.freshness == Freshness.CLEAN
+            assert node.checksum == native
+            assert node.stored_checksum_outdated
+
+    def test_edited_model_with_v1_state_is_dirty_on_v2(
+        self, monkeypatch: pytest.MonkeyPatch, sample_manifest: dict, dag_paths
+    ) -> None:
+        monkeypatch.setattr(dag_module, "is_dbt_v2", lambda: True)
+        monkeypatch.setattr(dag_module, "load_json", lambda _: sample_manifest)
+        state = StateApiModel(
+            state={
+                "model.test_project.model_a": _state_item(
+                    sha256(b"select 'old a'").hexdigest()
+                )
+            }
+        )
+
+        node = construct_dag(
+            SourceFreshness(sources={}), state, OrchestraDbtSettings(), **dag_paths
+        ).nodes["model.test_project.model_a"]
+
+        assert isinstance(node, MaterialisationNode)
+        assert node.freshness == Freshness.DIRTY
+        assert node.reason == "Checksum changed since last run."
+        assert not node.stored_checksum_outdated
+
+    def test_native_state_on_v2_is_clean_without_migration(
+        self, monkeypatch: pytest.MonkeyPatch, sample_manifest: dict, dag_paths
+    ) -> None:
+        monkeypatch.setattr(dag_module, "is_dbt_v2", lambda: True)
+        monkeypatch.setattr(dag_module, "load_json", lambda _: sample_manifest)
+        state = StateApiModel(
+            state={"model.test_project.model_a": _state_item("def456")}
+        )
+
+        node = construct_dag(
+            SourceFreshness(sources={}), state, OrchestraDbtSettings(), **dag_paths
+        ).nodes["model.test_project.model_a"]
+
+        assert isinstance(node, MaterialisationNode)
+        assert node.freshness == Freshness.CLEAN
+        assert node.reason == "Model in same state as last run."
+        assert not node.stored_checksum_outdated
+
+    def test_dbt_v1_keeps_v1_formula_and_ignores_node_checksum(
+        self, monkeypatch: pytest.MonkeyPatch, sample_manifest: dict, dag_paths
+    ) -> None:
+        monkeypatch.setattr(dag_module, "load_json", lambda _: sample_manifest)
+        state = StateApiModel(
+            state={
+                "model.test_project.model_a": _state_item(MODEL_A_CHECKSUM),
+                # dbt's own node checksum is no legacy formula on 1.x.
+                "model.test_project.model_c": _state_item("456"),
+            }
+        )
+
+        dag = construct_dag(
+            SourceFreshness(sources={}), state, OrchestraDbtSettings(), **dag_paths
+        )
+
+        model_a = dag.nodes["model.test_project.model_a"]
+        model_c = dag.nodes["model.test_project.model_c"]
+        assert isinstance(model_a, MaterialisationNode)
+        assert isinstance(model_c, MaterialisationNode)
+        assert (model_a.freshness, model_a.checksum) == (
+            Freshness.CLEAN,
+            MODEL_A_CHECKSUM,
+        )
+        assert model_a.reason == "Model in same state as last run."
+        assert model_c.freshness == Freshness.DIRTY
+        assert not model_a.stored_checksum_outdated
+        assert not model_c.stored_checksum_outdated

@@ -1,4 +1,5 @@
 from datetime import UTC, datetime
+from hashlib import sha256
 from unittest.mock import MagicMock, patch
 
 import boto3
@@ -9,7 +10,10 @@ from cloud_storage_mocker import patch as gcs_patch
 from moto import mock_aws
 from pytest_httpx import HTTPXMock
 
+import src.orchestra_dbt.dag as dag_module
+import src.orchestra_dbt.state as state_module
 from src.orchestra_dbt.config import OrchestraDbtSettings
+from src.orchestra_dbt.dag import construct_dag
 from src.orchestra_dbt.models import (
     Edge,
     Freshness,
@@ -1446,3 +1450,148 @@ class TestAzureStateBackend:
         backend = AzureStateBackend("myaccount", "mycontainer", "state.json")
         with pytest.raises(StateLoadError, match="initialize Azure client"):
             backend.load()
+
+
+class TestChecksumMigrationWriteBack:
+    """After the first dbt v2 run, state holds dbt's native checksum for built and
+    reused models alike (ENG-12692)."""
+
+    @pytest.fixture(autouse=True)
+    def clear_lru_cache_run_results(self):
+        yield
+        _load_run_results.cache_clear()
+
+    @pytest.fixture
+    def manifest(self) -> dict:
+        def model(name: str, raw_code: str, native: str) -> dict:
+            return {
+                "resource_type": "model",
+                "checksum": {"checksum": native},
+                "raw_code": raw_code,
+                "config": {"freshness": None},
+                "package_name": "proj",
+                "original_file_path": f"models/{name}.sql",
+                "depends_on": {"nodes": []},
+            }
+
+        return {
+            "metadata": {"project_name": "proj"},
+            "nodes": {
+                "model.proj.built": model("built", "select 1", "native_built"),
+                "model.proj.reused": model("reused", "select 2", "native_reused"),
+                "model.proj.edited": model("edited", "select 3", "native_edited"),
+            },
+            "child_map": {},
+        }
+
+    def test_v1_state_migrates_built_and_reused_models(
+        self, monkeypatch: pytest.MonkeyPatch, manifest: dict, dag_paths, tmp_path
+    ):
+        def v1(raw_code: str) -> str:
+            return sha256(raw_code.encode()).hexdigest()
+
+        reused_at = datetime(2024, 1, 1, 12, 0, 0, tzinfo=UTC)
+        source_at = datetime(2024, 1, 1, 11, 0, 0, tzinfo=UTC)
+        state = StateApiModel(
+            state={
+                "model.proj.built": StateItem(
+                    last_updated=reused_at, checksum=v1("select 1"), sources={}
+                ),
+                "model.proj.reused": StateItem(
+                    last_updated=reused_at,
+                    checksum=v1("select 2"),
+                    sources={"source.proj.raw.t": source_at},
+                ),
+                "model.proj.edited": StateItem(
+                    last_updated=reused_at, checksum=v1("select 3 old"), sources={}
+                ),
+            }
+        )
+        monkeypatch.setattr(dag_module, "is_dbt_v2", lambda: True)
+        monkeypatch.setattr(dag_module, "load_json", lambda _: manifest)
+        dag = construct_dag(
+            SourceFreshness(sources={}), state, OrchestraDbtSettings(), **dag_paths
+        )
+
+        freshness = {
+            node_id: node.freshness
+            for node_id, node in dag.nodes.items()
+            if isinstance(node, MaterialisationNode)
+        }
+        assert freshness == {
+            "model.proj.built": Freshness.CLEAN,
+            "model.proj.reused": Freshness.CLEAN,
+            "model.proj.edited": Freshness.DIRTY,
+        }
+
+        # The run builds `built` anyway (say, a full refresh) and the edited model.
+        def run_result(unique_id: str) -> dict:
+            return {
+                "unique_id": unique_id,
+                "status": "success",
+                "timing": [{"completed_at": "2024-02-01T12:00:00Z"}],
+            }
+
+        monkeypatch.setattr(
+            state_module,
+            "load_json",
+            lambda _: {
+                "results": [
+                    run_result("model.proj.built"),
+                    run_result("model.proj.edited"),
+                ]
+            },
+        )
+        updated = update_state(state, dag, SourceFreshness(sources={}), tmp_path)
+
+        assert updated == {"model.proj.built", "model.proj.reused", "model.proj.edited"}
+        assert {k: v.checksum for k, v in state.state.items()} == {
+            "model.proj.built": "native_built",
+            "model.proj.reused": "native_reused",
+            "model.proj.edited": "native_edited",
+        }
+        # A reused node only has its checksum rewritten.
+        assert state.state["model.proj.reused"].last_updated == reused_at
+        assert state.state["model.proj.reused"].sources == {
+            "source.proj.raw.t": source_at
+        }
+        assert state.state["model.proj.built"].last_updated == datetime(
+            2024, 2, 1, 12, 0, 0, tzinfo=UTC
+        )
+
+        # The next run reuses all three with no further migration.
+        dag = construct_dag(
+            SourceFreshness(sources={}), state, OrchestraDbtSettings(), **dag_paths
+        )
+        for node in dag.nodes.values():
+            assert isinstance(node, MaterialisationNode)
+            assert node.freshness == Freshness.CLEAN
+            assert not node.stored_checksum_outdated
+
+    @patch("src.orchestra_dbt.state.load_json")
+    def test_reused_node_without_outdated_checksum_is_not_written(
+        self, mock_load_json, tmp_path
+    ):
+        mock_load_json.return_value = {"results": []}
+        stored = StateItem(
+            last_updated=datetime(2024, 1, 1, tzinfo=UTC), checksum="c", sources={}
+        )
+        state = StateApiModel(state={"m": stored})
+        dag = ParsedDag(
+            nodes={
+                "model.p.m": MaterialisationNode(
+                    asset_external_id="m",
+                    checksum="c",
+                    freshness=Freshness.CLEAN,
+                    dbt_path="models/m.sql",
+                    file_path="models/m.sql",
+                    reason="",
+                    sources={},
+                    freshness_config=FreshnessConfig(),
+                )
+            },
+            edges=[],
+        )
+
+        assert update_state(state, dag, SourceFreshness(sources={}), tmp_path) == set()
+        assert state.state == {"m": stored}

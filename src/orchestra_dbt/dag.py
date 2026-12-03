@@ -1,8 +1,10 @@
+from collections.abc import Sequence
 from pathlib import Path
 
 from .asset_external_id import generate_asset_external_id
 from .build_after import parse_freshness_config
-from .checksum import calculate_checksum
+from .checksum import calculate_checksum, legacy_checksums
+from .compatibility import is_dbt_v2
 from .config import OrchestraDbtSettings
 from .logger import log_warn
 from .models import (
@@ -31,7 +33,10 @@ def calculate_freshness_on_node(
     from_external_package: bool,
     depends_on_nodes: list[str] | None,
     seed_state_orchestration: bool = False,
+    legacy_checksums: Sequence[str] = (),
 ) -> tuple[Freshness, str]:
+    """`legacy_checksums` are the node's checksums under earlier formulas: stored
+    state matching one is unchanged, just not yet migrated to `checksum`."""
     if resource_type == "snapshot":
         # Note: currently, we always run snapshots. Need to configure how to propagate
         # the ability not to run snapshots via tags/meta.
@@ -54,7 +59,16 @@ def calculate_freshness_on_node(
             Freshness.DIRTY,
             f"{resource_type.capitalize()} not previously seen in state.",
         )
-    if checksum != state.state[asset_external_id].checksum:
+    stored_checksum = state.state[asset_external_id].checksum
+    if checksum != stored_checksum:
+        if stored_checksum in legacy_checksums:
+            return (
+                Freshness.CLEAN,
+                (
+                    f"{resource_type.capitalize()} in same state as last run "
+                    "(stored checksum uses an earlier formula and will be migrated)."
+                ),
+            )
         return Freshness.DIRTY, "Checksum changed since last run."
     return Freshness.CLEAN, f"{resource_type.capitalize()} in same state as last run."
 
@@ -76,6 +90,7 @@ def construct_dag(
     project_name_from_manifest = manifest["metadata"]["project_name"]
     integration_account_id = settings.integration_account_id
     state_backend_kind = resolve_state_backend_config(settings).kind
+    dbt_v2 = is_dbt_v2()
     if not integration_account_id and state_backend_kind == StateBackendKind.HTTP:
         log_warn(
             "No integration account ID found. Will use node ID as the asset external ID."
@@ -114,15 +129,23 @@ def construct_dag(
                     file_path = dbt_path
 
                 track_state = True
+                node_checksum = str(node["checksum"]["checksum"])
+                raw_code = str(node["raw_code"])
                 checksum: str | None = calculate_checksum(
                     resource_type,
-                    node_checksum=str(node["checksum"]["checksum"]),
+                    node_checksum=node_checksum,
                     file_path=str(project_dir / file_path),
-                    raw_code=str(node["raw_code"]),
+                    raw_code=raw_code,
+                    dbt_v2=dbt_v2,
                 )
+                previous_checksums: list[str] = []
                 if not checksum:
                     track_state = False
-                    checksum = str(node["checksum"]["checksum"])
+                    checksum = node_checksum
+                else:
+                    previous_checksums = legacy_checksums(
+                        resource_type, node_checksum, raw_code, dbt_v2
+                    )
 
                 freshness, reason = calculate_freshness_on_node(
                     asset_external_id,
@@ -133,7 +156,9 @@ def construct_dag(
                     from_external_package,
                     depends_on_nodes,
                     settings.seed_state_orchestration,
+                    previous_checksums,
                 )
+                stored = state.state.get(asset_external_id)
 
                 nodes[node_id] = MaterialisationNode(
                     asset_external_id=asset_external_id,
@@ -157,6 +182,11 @@ def construct_dag(
                     ),
                     relation_name=relation_name,
                     patch_path=node.get("patch_path"),
+                    stored_checksum_outdated=(
+                        stored is not None
+                        and stored.checksum != checksum
+                        and stored.checksum in previous_checksums
+                    ),
                 )
 
                 for dep in depends_on_nodes:
