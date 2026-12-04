@@ -181,11 +181,18 @@ def _enqueue_children(
             queue.append(child)
 
 
-def calculate_nodes_to_run(dag: ParsedDag, selected_fqns: list[str] | None = None):
-    # An unselected parent isn't rebuilt, so its code change mustn't force children.
+def calculate_nodes_to_run(
+    dag: ParsedDag,
+    selected_fqns: list[str] | None = None,
+    rebuilds_models: bool = True,
+):
+    # A parent's code change only forces children when that parent is rebuilt in
+    # this run: the command builds models and the parent is in the resolved
+    # selection. An unknown selection (None) counts as nothing selected.
+    selected = set(selected_fqns or ()) if rebuilds_models else set()
     for node in dag.nodes.values():
-        if isinstance(node, MaterialisationNode) and selected_fqns:
-            node.code_changed &= node.fqn in selected_fqns
+        if isinstance(node, MaterialisationNode):
+            node.code_changed &= node.fqn in selected
 
     children, parents, in_degree = build_dependency_graphs(dag)
 
