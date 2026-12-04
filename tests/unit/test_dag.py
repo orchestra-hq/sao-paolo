@@ -37,7 +37,7 @@ class TestCalculateFreshnessOnNode:
             from_external_package=False,
             depends_on_nodes=[],
             seed_state_orchestration=False,
-        ) == (Freshness.DIRTY, "Snapshot is always dirty.")
+        ) == (Freshness.DIRTY, "Snapshot is always dirty.", False)
 
     def test_calculate_freshness_on_node_not_tracking_state(self):
         assert calculate_freshness_on_node(
@@ -49,7 +49,7 @@ class TestCalculateFreshnessOnNode:
             from_external_package=False,
             depends_on_nodes=[],
             seed_state_orchestration=False,
-        ) == (Freshness.DIRTY, "State orchestration for this node is disabled.")
+        ) == (Freshness.DIRTY, "State orchestration for this node is disabled.", False)
 
     def test_calculate_freshness_on_node_seed_disabled(self):
         assert calculate_freshness_on_node(
@@ -64,6 +64,7 @@ class TestCalculateFreshnessOnNode:
         ) == (
             Freshness.DIRTY,
             "State orchestration for seeds currently disabled.",
+            False,
         )
 
     def test_calculate_freshness_on_node_seed_enabled_not_in_state(self):
@@ -76,7 +77,7 @@ class TestCalculateFreshnessOnNode:
             from_external_package=False,
             depends_on_nodes=[],
             seed_state_orchestration=True,
-        ) == (Freshness.DIRTY, "Seed not previously seen in state.")
+        ) == (Freshness.DIRTY, "Seed not previously seen in state.", False)
 
     def test_calculate_freshness_on_node_seed_enabled_clean(self):
         assert calculate_freshness_on_node(
@@ -96,7 +97,7 @@ class TestCalculateFreshnessOnNode:
             from_external_package=False,
             depends_on_nodes=[],
             seed_state_orchestration=True,
-        ) == (Freshness.CLEAN, "Seed in same state as last run.")
+        ) == (Freshness.CLEAN, "Seed in same state as last run.", False)
 
     def test_calculate_freshness_on_node_not_in_state(self):
         assert calculate_freshness_on_node(
@@ -108,7 +109,7 @@ class TestCalculateFreshnessOnNode:
             from_external_package=False,
             depends_on_nodes=[],
             seed_state_orchestration=False,
-        ) == (Freshness.DIRTY, "Model not previously seen in state.")
+        ) == (Freshness.DIRTY, "Model not previously seen in state.", False)
 
     def test_calculate_freshness_on_node_checksum_changed(self):
         assert calculate_freshness_on_node(
@@ -128,7 +129,7 @@ class TestCalculateFreshnessOnNode:
             from_external_package=False,
             depends_on_nodes=[],
             seed_state_orchestration=False,
-        ) == (Freshness.DIRTY, "Checksum changed since last run.")
+        ) == (Freshness.DIRTY, "Checksum changed since last run.", True)
 
     def test_calculate_freshness_on_node_checksum_matches(self):
         assert calculate_freshness_on_node(
@@ -148,7 +149,7 @@ class TestCalculateFreshnessOnNode:
             from_external_package=False,
             depends_on_nodes=[],
             seed_state_orchestration=False,
-        ) == (Freshness.CLEAN, "Model in same state as last run.")
+        ) == (Freshness.CLEAN, "Model in same state as last run.", False)
 
     def test_calculate_freshness_on_model_from_external_package_without_dependencies(
         self,
@@ -173,7 +174,50 @@ class TestCalculateFreshnessOnNode:
         ) == (
             Freshness.DIRTY,
             "Model from external package without parent dependencies - skipping state orchestration.",
+            False,
         )
+
+
+class TestCodeChangedFlag:
+    _STATE = StateApiModel(
+        state={
+            "a": StateItem(
+                last_updated=datetime(2024, 1, 1, tzinfo=UTC),
+                checksum="old",
+                sources={},
+            )
+        }
+    )
+
+    @pytest.mark.parametrize(
+        "resource_type, track_state, external, checksum, expected",
+        [
+            ("snapshot", True, False, "new", True),  # always dirty, but changed
+            ("model", True, True, "new", True),  # external package, no parents
+            ("seed", True, False, "new", True),  # seed state orchestration off
+            ("snapshot", True, False, "old", False),
+            ("model", False, False, "new", False),  # checksum not reliable
+        ],
+    )
+    def test_code_changed(
+        self,
+        resource_type: str,
+        track_state: bool,
+        external: bool,
+        checksum: str,
+        expected: bool,
+    ):
+        _, _, code_changed = calculate_freshness_on_node(
+            asset_external_id="a",
+            checksum=checksum,
+            state=self._STATE,
+            resource_type=resource_type,
+            track_state=track_state,
+            from_external_package=external,
+            depends_on_nodes=[],
+            seed_state_orchestration=False,
+        )
+        assert code_changed is expected
 
 
 class TestConstructDag:
@@ -257,6 +301,7 @@ class TestConstructDag:
                     dbt_path="models/model_c.sql",
                     file_path="models/model_c.sql",
                     reason="Checksum changed since last run.",
+                    code_changed=True,
                     sources={},
                     freshness_config=FreshnessConfig(),
                 ),

@@ -786,3 +786,101 @@ class TestCalculateModelsToRun:
             isinstance(dag.nodes["model.dim_customers"], MaterialisationNode)
             and dag.nodes["model.dim_customers"].freshness == Freshness.CLEAN
         )
+
+
+class TestCodeChangeBypass:
+    @staticmethod
+    def _dag(bypass: bool = True) -> ParsedDag:
+        """parent (code changed) -> child -> grandchild, both inside a 1h window."""
+        recent = datetime.now(UTC) - timedelta(minutes=5)
+
+        def node(name: str, freshness: Freshness, **kwargs) -> MaterialisationNode:
+            return MaterialisationNode(
+                asset_external_id=name,
+                freshness=freshness,
+                checksum="1",
+                dbt_path=f"{name}.sql",
+                file_path=f"{name}.sql",
+                last_updated=recent,
+                reason="",
+                sources={},
+                fqn=f"proj.{name}",
+                **kwargs,
+            )
+
+        window = FreshnessConfig(
+            sla_seconds=3600, bypass_on_upstream_code_change=bypass
+        )
+        return ParsedDag(
+            nodes={
+                "parent": node(
+                    "parent",
+                    Freshness.DIRTY,
+                    code_changed=True,
+                    freshness_config=FreshnessConfig(),
+                ),
+                "child": node("child", Freshness.CLEAN, freshness_config=window),
+                "grandchild": node(
+                    "grandchild", Freshness.CLEAN, freshness_config=window
+                ),
+            },
+            edges=[
+                Edge(from_="parent", to_="child"),
+                Edge(from_="child", to_="grandchild"),
+            ],
+        )
+
+    @pytest.mark.parametrize(
+        "bypass, selected, child",
+        [
+            (True, ["proj.parent", "proj.child"], Freshness.DIRTY),
+            (True, None, Freshness.CLEAN),  # selection unknown: no bypass
+            (True, ["proj.child"], Freshness.CLEAN),  # parent not rebuilt this run
+            # Same file path in another package doesn't count as selecting the parent.
+            (True, ["other_pkg.parent", "proj.child"], Freshness.CLEAN),
+            (False, ["proj.parent", "proj.child"], Freshness.CLEAN),  # build_after
+        ],
+    )
+    def test_bypass(self, bypass: bool, selected: list[str] | None, child: Freshness):
+        dag = self._dag(bypass)
+        calculate_nodes_to_run(dag, selected)
+        nodes = {k: cast(MaterialisationNode, n) for k, n in dag.nodes.items()}
+        assert nodes["child"].freshness == child
+        assert nodes["grandchild"].freshness == Freshness.CLEAN  # direct children only
+
+    def test_no_bypass_when_command_does_not_rebuild(self):
+        dag = self._dag()
+        calculate_nodes_to_run(dag, ["proj.parent", "proj.child"], rebuilt_prefixes=())
+        assert cast(MaterialisationNode, dag.nodes["child"]).freshness == (
+            Freshness.CLEAN
+        )
+
+    def test_bypass_overrides_require_fresh_data_from_all(self):
+        dag = self._dag()
+        recent = datetime.now(UTC) - timedelta(minutes=5)
+        dag.nodes["stale"] = MaterialisationNode(
+            asset_external_id="stale",
+            freshness=Freshness.CLEAN,
+            checksum="1",
+            dbt_path="stale.sql",
+            file_path="stale.sql",
+            last_updated=recent - timedelta(days=1),
+            reason="",
+            sources={},
+            fqn="proj.stale",
+            freshness_config=FreshnessConfig(),
+        )
+        dag.edges.append(Edge(from_="stale", to_="child"))
+        child = cast(MaterialisationNode, dag.nodes["child"])
+        child.freshness_config.updates_on = "all"
+        calculate_nodes_to_run(dag, ["proj.parent", "proj.child", "proj.stale"])
+        assert child.freshness == Freshness.DIRTY
+
+    def test_no_bypass_for_parent_type_the_command_does_not_build(self):
+        dag = self._dag()  # node ids have no "model." prefix, like a seed under `run`
+        calculate_nodes_to_run(
+            dag, ["proj.parent", "proj.child"], rebuilt_prefixes=("model.",)
+        )
+        assert cast(MaterialisationNode, dag.nodes["child"]).freshness == (
+            Freshness.CLEAN
+        )
