@@ -122,6 +122,13 @@ def _should_mark_dirty(
     node: MaterialisationNode,
     dag: ParsedDag,
 ) -> tuple[bool, str | None]:
+    if node.freshness_config.bypass_on_upstream_code_change and any(
+        cast(MaterialisationNode, dag.nodes[u]).code_changed
+        for u in upstream_ids
+        if dag.nodes[u].node_type == NodeType.MATERIALISATION
+    ):
+        return True, None
+
     should_be_dirty = False
     reason = None
     for upstream_id in upstream_ids:
@@ -174,7 +181,12 @@ def _enqueue_children(
             queue.append(child)
 
 
-def calculate_nodes_to_run(dag: ParsedDag):
+def calculate_nodes_to_run(dag: ParsedDag, selected_fqns: list[str] | None = None):
+    # An unselected parent isn't rebuilt, so its code change mustn't force children.
+    for node in dag.nodes.values():
+        if isinstance(node, MaterialisationNode) and selected_fqns:
+            node.code_changed &= node.fqn in selected_fqns
+
     children, parents, in_degree = build_dependency_graphs(dag)
 
     # Queue for nodes with no upstream dependencies (in_degree 0)

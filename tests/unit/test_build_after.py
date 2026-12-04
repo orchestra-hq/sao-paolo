@@ -78,39 +78,43 @@ class TestParseFreshnessConfig:
     @pytest.mark.parametrize(
         "config, expected",
         [
-            ({"state": {"lag_tolerance": "4h"}}, (14400, "any")),
-            ({"state": {"lag_tolerance": "0s"}}, (0, "any")),
-            ({"state": {"require_fresh_data_from": "all"}}, (None, "all")),
+            ({"state": {"lag_tolerance": "4h"}}, (14400, "any", True)),
+            ({"state": {"lag_tolerance": "0s"}}, (0, "any", True)),
+            ({"state": {"require_fresh_data_from": "all"}}, (None, "all", False)),
             (  # state wins over build_after
                 {"state": {"lag_tolerance": "30m"}, "freshness": {"build_after": BA}},
-                (1800, "all"),
+                (1800, "all", True),
             ),
             (
                 {
                     "state": {"require_fresh_data_from": "any"},
                     "freshness": {"build_after": BA},
                 },
-                (86400, "any"),
+                (86400, "any", False),
             ),
             (  # malformed build_after warns instead of aborting the run
                 {"freshness": {"build_after": {"updates_on": "all"}}},
-                (None, "all"),
+                (None, "all", False),
             ),
             (
                 {"freshness": {"build_after": {"count": 1, "period": "week"}}},
-                (None, "any"),
+                (None, "any", False),
             ),
-            ({"freshness": {"build_after": "1h"}}, (None, "any")),
-            ({"state": "4h", "freshness": "1h"}, (None, "any")),
+            ({"freshness": {"build_after": "1h"}}, (None, "any", False)),
+            ({"state": "4h", "freshness": "1h"}, (None, "any", False)),
             (  # invalid lag_tolerance warns and falls back
                 {"state": {"lag_tolerance": "soon"}, "freshness": {"build_after": BA}},
-                (86400, "all"),
+                (86400, "all", False),
             ),
         ],
     )
     def test_state_block(self, config: dict, expected: tuple):
         c = parse_freshness_config(config)
-        assert (c.sla_seconds, c.updates_on) == expected
+        assert (
+            c.sla_seconds,
+            c.updates_on,
+            c.bypass_on_upstream_code_change,
+        ) == expected
 
 
 class TestParseLagTolerance:
@@ -503,7 +507,19 @@ class TestDefaultLagTolerance:
             config["P"].sla_seconds,
             config["Q"].sla_seconds,
         ) == (2700, 600, 2700)
-        assert config["A"].sla_seconds == 600  # explicit config untouched
+        assert config["P"].bypass_on_upstream_code_change
+        assert not config[
+            "A"
+        ].bypass_on_upstream_code_change  # explicit config untouched
+
+    def test_inheriting_without_default_gets_no_bypass(self):
+        dag = ParsedDag(
+            nodes={"P": _node(), "C": _node(600)}, edges=[Edge(from_="P", to_="C")]
+        )
+        propagate_freshness_config(dag)
+        config = cast(MaterialisationNode, dag.nodes["P"]).freshness_config
+        assert config.sla_seconds == 600
+        assert not config.bypass_on_upstream_code_change
 
 
 def test_default_equal_to_children_is_not_credited_to_a_child():
