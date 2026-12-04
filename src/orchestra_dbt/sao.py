@@ -184,15 +184,17 @@ def _enqueue_children(
 def calculate_nodes_to_run(
     dag: ParsedDag,
     selected_fqns: list[str] | None = None,
-    rebuilds_models: bool = True,
+    rebuilt_prefixes: tuple[str, ...] | None = None,
 ):
     # A parent's code change only forces children when that parent is rebuilt in
-    # this run: the command builds models and the parent is in the resolved
-    # selection. An unknown selection (None) counts as nothing selected.
-    selected = set(selected_fqns or ()) if rebuilds_models else set()
-    for node in dag.nodes.values():
+    # this run: it is in the resolved selection (unknown selection = none) and the
+    # command builds its resource type (node-id prefixes; None = every type).
+    selected = set(selected_fqns or ())
+    for node_id, node in dag.nodes.items():
         if isinstance(node, MaterialisationNode):
-            node.code_changed &= node.fqn in selected
+            node.code_changed &= node.fqn in selected and (
+                rebuilt_prefixes is None or node_id.startswith(rebuilt_prefixes)
+            )
 
     children, parents, in_degree = build_dependency_graphs(dag)
 

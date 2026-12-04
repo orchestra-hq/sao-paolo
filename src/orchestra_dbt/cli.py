@@ -256,7 +256,11 @@ def main(args: tuple[str, ...]) -> None:
     calculate_nodes_to_run(
         parsed_dag,
         selected_fqns=nodes_to_run.selectors if nodes_to_run else None,
-        rebuilds_models=dbt_args[1] in ("build", "run"),
+        # `run` builds models only, `build` everything, `test` nothing.
+        rebuilt_prefixes={
+            "build": ("model.", "seed.", "snapshot."),
+            "run": ("model.",),
+        }.get(dbt_args[1], ()),
     )
 
     nodes_to_reuse: dict[str, MaterialisationNode] = {}

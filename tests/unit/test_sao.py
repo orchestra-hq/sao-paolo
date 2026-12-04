@@ -850,9 +850,7 @@ class TestCodeChangeBypass:
 
     def test_no_bypass_when_command_does_not_rebuild(self):
         dag = self._dag()
-        calculate_nodes_to_run(
-            dag, ["proj.parent", "proj.child"], rebuilds_models=False
-        )
+        calculate_nodes_to_run(dag, ["proj.parent", "proj.child"], rebuilt_prefixes=())
         assert cast(MaterialisationNode, dag.nodes["child"]).freshness == (
             Freshness.CLEAN
         )
@@ -877,3 +875,12 @@ class TestCodeChangeBypass:
         child.freshness_config.updates_on = "all"
         calculate_nodes_to_run(dag, ["proj.parent", "proj.child", "proj.stale"])
         assert child.freshness == Freshness.DIRTY
+
+    def test_no_bypass_for_parent_type_the_command_does_not_build(self):
+        dag = self._dag()  # node ids have no "model." prefix, like a seed under `run`
+        calculate_nodes_to_run(
+            dag, ["proj.parent", "proj.child"], rebuilt_prefixes=("model.",)
+        )
+        assert cast(MaterialisationNode, dag.nodes["child"]).freshness == (
+            Freshness.CLEAN
+        )

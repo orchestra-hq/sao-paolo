@@ -178,6 +178,48 @@ class TestCalculateFreshnessOnNode:
         )
 
 
+class TestCodeChangedFlag:
+    _STATE = StateApiModel(
+        state={
+            "a": StateItem(
+                last_updated=datetime(2024, 1, 1, tzinfo=UTC),
+                checksum="old",
+                sources={},
+            )
+        }
+    )
+
+    @pytest.mark.parametrize(
+        "resource_type, track_state, external, checksum, expected",
+        [
+            ("snapshot", True, False, "new", True),  # always dirty, but changed
+            ("model", True, True, "new", True),  # external package, no parents
+            ("seed", True, False, "new", True),  # seed state orchestration off
+            ("snapshot", True, False, "old", False),
+            ("model", False, False, "new", False),  # checksum not reliable
+        ],
+    )
+    def test_code_changed(
+        self,
+        resource_type: str,
+        track_state: bool,
+        external: bool,
+        checksum: str,
+        expected: bool,
+    ):
+        _, _, code_changed = calculate_freshness_on_node(
+            asset_external_id="a",
+            checksum=checksum,
+            state=self._STATE,
+            resource_type=resource_type,
+            track_state=track_state,
+            from_external_package=external,
+            depends_on_nodes=[],
+            seed_state_orchestration=False,
+        )
+        assert code_changed is expected
+
+
 class TestConstructDag:
     def test_construct_dag_with_sources(
         self, monkeypatch: pytest.MonkeyPatch, sample_manifest: dict, dag_paths

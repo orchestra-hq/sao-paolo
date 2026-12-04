@@ -32,12 +32,17 @@ def calculate_freshness_on_node(
     depends_on_nodes: list[str] | None,
     seed_state_orchestration: bool = False,
 ) -> tuple[Freshness, str, bool]:
-    """Returns (freshness, reason, code_changed); code_changed only when the checksum
-    differs from the one in state."""
+    """Returns (freshness, reason, code_changed). code_changed: the checksum differs
+    from the one in state, and is reliable (state is tracked for this node)."""
+    code_changed = (
+        track_state
+        and asset_external_id in state.state
+        and checksum != state.state[asset_external_id].checksum
+    )
     if resource_type == "snapshot":
         # Note: currently, we always run snapshots. Need to configure how to propagate
         # the ability not to run snapshots via tags/meta.
-        return Freshness.DIRTY, "Snapshot is always dirty.", False
+        return Freshness.DIRTY, "Snapshot is always dirty.", code_changed
 
     if not track_state:
         return Freshness.DIRTY, "State orchestration for this node is disabled.", False
@@ -46,14 +51,14 @@ def calculate_freshness_on_node(
         return (
             Freshness.DIRTY,
             "Model from external package without parent dependencies - skipping state orchestration.",
-            False,
+            code_changed,
         )
 
     if resource_type == "seed" and not seed_state_orchestration:
         return (
             Freshness.DIRTY,
             "State orchestration for seeds currently disabled.",
-            False,
+            code_changed,
         )
 
     if asset_external_id not in state.state:
