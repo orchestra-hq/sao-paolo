@@ -817,3 +817,9 @@ class TestInheritedWindowClock:
             if isinstance(n, MaterialisationNode)
         }
         assert set(freshness.values()) == {expected}, freshness
+
+    def test_reason_names_the_child_the_window_is_counted_from(self):
+        dag = self._dag(timedelta(minutes=89, seconds=57), chain=True)
+        calculate_nodes_to_run(dag)
+        reason = cast(MaterialisationNode, dag.nodes["grandparent"]).reason
+        assert "Window counted from child's last build." in reason

@@ -283,7 +283,7 @@ config:
 ```
 
 - `state` keys take precedence, and each one falls back to `build_after` separately. An invalid `lag_tolerance` is logged and ignored. Windows are whole minutes, so `30s` becomes 1 minute.
-- A model without a window inherits the smallest window of its children, as long as every child has one. If `default_lag_tolerance` is set (for example `45m`), the model gets the smaller of that and its children's smallest window. An inherited window is counted from that child's last build, so the model and the child rebuild in the same run.
+- A model without a window inherits the smallest window of its children, as long as every child has one. If `default_lag_tolerance` is set (for example `45m`), the model gets the smaller of that and its children's smallest window. An inherited window is counted from that child's last build, so the model and the child become due in the same run. Each still rebuilds only when its own upstream data has changed.
 
 ### Resolving multiple backend state configurations
 
