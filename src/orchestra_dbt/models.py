@@ -31,6 +31,8 @@ class SourceFreshness(BaseModel):
 
 class FreshnessConfig(BaseModel):
     inherited_from: str | None = None
+    # Child whose last build starts this node's window, so the two cross it together.
+    clock_from: str | None = None
     minutes_sla: int | None = None
     updates_on: Literal["any", "all"] = "any"
 
