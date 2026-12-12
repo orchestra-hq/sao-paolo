@@ -786,3 +786,73 @@ class TestCalculateModelsToRun:
             isinstance(dag.nodes["model.dim_customers"], MaterialisationNode)
             and dag.nodes["model.dim_customers"].freshness == Freshness.CLEAN
         )
+
+
+class TestInheritedWindowClock:
+    """ENG-15216: an inherited window is counted from the child's last build, so a
+    parent built a few seconds before its child doesn't drift a run ahead."""
+
+    @staticmethod
+    def _dag(child_age: timedelta, chain: bool = False) -> ParsedDag:
+        now = datetime.now(UTC)
+
+        def node(name: str, age: timedelta, **config) -> MaterialisationNode:
+            return MaterialisationNode(
+                asset_external_id=name,
+                freshness=Freshness.CLEAN,
+                checksum="1",
+                dbt_path=f"{name}.sql",
+                file_path=f"{name}.sql",
+                last_updated=now - age,
+                reason="",
+                sources={"source.raw": now - timedelta(days=1)},
+                freshness_config=FreshnessConfig(sla_seconds=5400, **config),
+            )
+
+        parent_age = child_age + timedelta(seconds=5)  # built just before the child
+        nodes: dict = {
+            "source.raw": SourceNode(last_updated=now),  # always new data
+            "child": node("child", child_age),
+            "parent": node(
+                "parent", parent_age, clock_from="child", inherited_from="child"
+            ),
+        }
+        edges = [
+            Edge(from_="source.raw", to_="parent"),
+            Edge(from_="parent", to_="child"),
+        ]
+        if chain:
+            nodes["grandparent"] = node(
+                "grandparent",
+                parent_age + timedelta(seconds=5),
+                clock_from="parent",
+                inherited_from="parent",
+            )
+            edges = [
+                Edge(from_="source.raw", to_="grandparent"),
+                Edge(from_="grandparent", to_="parent"),
+                Edge(from_="parent", to_="child"),
+            ]
+        return ParsedDag(nodes=nodes, edges=edges)
+
+    @pytest.mark.parametrize("chain", [False, True])
+    @pytest.mark.parametrize(
+        "child_age, expected",
+        [
+            # Child at 89m57s, parent(s) a few seconds past 90m: all held together.
+            (timedelta(minutes=89, seconds=57), Freshness.CLEAN),
+            # Next run, all past the window: all rebuild together.
+            (timedelta(minutes=104, seconds=57), Freshness.DIRTY),
+        ],
+    )
+    def test_parent_and_child_cross_the_window_together(
+        self, child_age: timedelta, expected: Freshness, chain: bool
+    ):
+        dag = self._dag(child_age, chain)
+        calculate_nodes_to_run(dag)
+        freshness = {
+            k: cast(MaterialisationNode, n).freshness
+            for k, n in dag.nodes.items()
+            if isinstance(n, MaterialisationNode)
+        }
+        assert set(freshness.values()) == {expected}, freshness

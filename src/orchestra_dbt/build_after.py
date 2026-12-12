@@ -131,16 +131,21 @@ def _propagate_config_to_node(
 
     # All children have a defined config: inherit the minimum
     min_sla = min(child_minutes)
-    if default_sla_seconds is not None and default_sla_seconds <= min_sla:
-        return  # the default is already the (joint) smallest window
+    if default_sla_seconds is not None and default_sla_seconds < min_sla:
+        return  # the default is the smaller window: own window, own clock
+    min_child = next(
+        cid
+        for cid in child_ids
+        if cast(MaterialisationNode, dag.nodes[cid]).freshness_config.sla_seconds
+        == min_sla
+    )
+    # Count the window from that child's last build (also on a tie with the
+    # default), so parent and child cross it in the same run.
+    materialisation_node.freshness_config.clock_from = min_child
+    if default_sla_seconds == min_sla:
+        return  # the window is the default's, so don't credit the child
     materialisation_node.freshness_config.sla_seconds = min_sla
-    for cid in child_ids:
-        if (
-            cast(MaterialisationNode, dag.nodes[cid]).freshness_config.sla_seconds
-            == min_sla
-        ):
-            materialisation_node.freshness_config.inherited_from = cid
-            break
+    materialisation_node.freshness_config.inherited_from = min_child
 
 
 def _enqueue_parents(
