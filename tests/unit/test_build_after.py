@@ -530,3 +530,29 @@ def test_default_equal_to_children_is_not_credited_to_a_child():
     config = cast(MaterialisationNode, dag.nodes["P"]).freshness_config
     assert config.sla_seconds == 2700
     assert config.inherited_from is None
+
+
+@pytest.mark.parametrize(
+    "default, expected_sla, expected_clock_from, expected_inherited_from",
+    [
+        (None, 5400, "C", "C"),  # inherits the child's window and clock
+        (5400, 5400, "C", None),  # tie with the default: child's clock, not credited
+        (2700, 2700, None, None),  # default is smaller: own window, own clock
+    ],
+)
+def test_clock_from(
+    default: int | None,
+    expected_sla: int,
+    expected_clock_from: str | None,
+    expected_inherited_from: str | None,
+):
+    dag = ParsedDag(
+        nodes={"P": _node(), "C": _node(5400)}, edges=[Edge(from_="P", to_="C")]
+    )
+    propagate_freshness_config(dag, default_sla_seconds=default)
+    config = cast(MaterialisationNode, dag.nodes["P"]).freshness_config
+    assert (config.sla_seconds, config.clock_from, config.inherited_from) == (
+        expected_sla,
+        expected_clock_from,
+        expected_inherited_from,
+    )
