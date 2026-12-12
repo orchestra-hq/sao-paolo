@@ -283,7 +283,7 @@ config:
 ```
 
 - `state` keys take precedence, and each one falls back to `build_after` separately. An invalid `lag_tolerance` is logged and ignored.
-- A model without a window inherits the smallest window of its children, as long as every child has one. If `default_lag_tolerance` is set (for example `45m`), the model gets the smaller of that and its children's smallest window. An inherited window is counted from that child's last build, so the model and the child rebuild in the same run.
+- A model without a window inherits the smallest window of its children, as long as every child has one. If `default_lag_tolerance` is set (for example `45m`), the model gets the smaller of that and its children's smallest window. An inherited window is counted from that child's last build, so the model and the child become due in the same run. Each still rebuilds only when its own upstream data has changed.
 - A model with its own `lag_tolerance`, or with no config of its own while `default_lag_tolerance` is set, also rebuilds inside its window when a direct parent's code changed and that parent is part of this run. `build_after` models, and models that only inherit a window with no default set, don't do this.
 - dbt checks compiled SQL for parent code changes. sao-paolo uses the model's raw SQL (before Jinja is rendered), so a change only in a macro or var doesn't count.
 
