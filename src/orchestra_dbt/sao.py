@@ -76,15 +76,19 @@ def should_mark_dirty_from_single_upstream(
         return True, None
 
     reason = None
+    dirty_reason = f"Upstream {upstream_id} is being rebuilt."
 
     match upstream_node.node_type:
         case NodeType.SOURCE:
             source_node: SourceNode = cast(SourceNode, upstream_node)
+            dirty_reason = f"Source {upstream_id} has new data since last build."
             if upstream_id not in current_node.sources:
                 upstream_freshness = Freshness.DIRTY
+                dirty_reason = f"Source {upstream_id} wasn't in the last build."
             else:
                 if not source_node.last_updated:
                     upstream_freshness = Freshness.DIRTY
+                    dirty_reason = f"Source {upstream_id} has no freshness."
                 else:
                     upstream_freshness = (
                         Freshness.DIRTY
@@ -104,7 +108,13 @@ def should_mark_dirty_from_single_upstream(
     # An SLA (lag_tolerance / build_after) only holds a node back inside its window;
     # it is not required for the catch-up comparison below.
     sla_seconds = current_node.freshness_config.sla_seconds
+    window_note = " No window."
     if sla_seconds is not None:
+        window_note = (
+            f" Window of {sla_seconds // 60} minutes has passed."
+            if sla_seconds % 60 == 0
+            else f" Window of {sla_seconds} seconds has passed."
+        )
         started = window_started or current_node.last_updated
         seconds_since_last_updated = (
             datetime.now(tz=started.tzinfo) - started
@@ -133,10 +143,10 @@ def should_mark_dirty_from_single_upstream(
     # otherwise this node would never catch up to the upstream's newer output.
     match upstream_freshness:
         case Freshness.DIRTY:
-            return True, reason
+            return True, dirty_reason + window_note
         case Freshness.CLEAN:
             return (
-                (True, None)
+                (True, f"Upstream {upstream_id} was built more recently." + window_note)
                 if (
                     upstream_node.last_updated
                     and upstream_node.last_updated > current_node.last_updated
@@ -150,12 +160,14 @@ def _should_mark_dirty(
     node: MaterialisationNode,
     dag: ParsedDag,
 ) -> tuple[bool, str | None]:
-    if node.freshness_config.bypass_on_upstream_code_change and any(
-        cast(MaterialisationNode, dag.nodes[u]).code_changed
-        for u in upstream_ids
-        if dag.nodes[u].node_type == NodeType.MATERIALISATION
-    ):
-        return True, None
+    if node.freshness_config.bypass_on_upstream_code_change:
+        for u in upstream_ids:
+            parent = dag.nodes[u]
+            if (
+                parent.node_type == NodeType.MATERIALISATION
+                and cast(MaterialisationNode, parent).code_changed
+            ):
+                return True, f"Parent {u}'s code changed; rebuilding inside the window."
 
     should_be_dirty = False
     reason = None
@@ -174,7 +186,7 @@ def _should_mark_dirty(
                 f"{reason} (node requires all upstream dependents to have new data).",
             )
         if node.freshness_config.updates_on == "any" and should_be_dirty:
-            return True, None
+            return True, reason
     return should_be_dirty, reason
 
 
@@ -195,9 +207,8 @@ def _process_node(
         )
         if should_mark_dirty:
             materialisation_node.freshness = Freshness.DIRTY
-        else:
-            if reason:
-                materialisation_node.reason = reason
+        if reason:
+            materialisation_node.reason = reason
 
 
 def _enqueue_children(
