@@ -259,15 +259,17 @@ def main(args: tuple[str, ...]) -> None:
     if settings.verify_relations_exist:
         apply_relation_existence_gate(parsed_dag, paths_to_run, list(dbt_args))
 
+    # `run` builds models only, `build` everything, `test` nothing.
+    rebuilt_prefixes: tuple[str, ...] = {
+        "build": ("model.", "seed.", "snapshot."),
+        "run": ("model.",),
+    }.get(dbt_args[1], ())
+
     # Edit the DAG inline.
     calculate_nodes_to_run(
         parsed_dag,
         selected_fqns=nodes_to_run.selectors if nodes_to_run else None,
-        # `run` builds models only, `build` everything, `test` nothing.
-        rebuilt_prefixes={
-            "build": ("model.", "seed.", "snapshot."),
-            "run": ("model.",),
-        }.get(dbt_args[1], ()),
+        rebuilt_prefixes=rebuilt_prefixes,
     )
 
     nodes_to_reuse: dict[str, MaterialisationNode] = {}
@@ -282,7 +284,7 @@ def main(args: tuple[str, ...]) -> None:
         node_count += 1
         if materialisation_node.freshness == Freshness.CLEAN:
             nodes_to_reuse[node_id] = materialisation_node
-        else:
+        elif node_id.startswith(rebuilt_prefixes):
             nodes_to_rebuild[node_id] = materialisation_node
 
     log_reused_nodes(nodes_to_reuse)

@@ -976,7 +976,7 @@ class TestRebuildReasons:
         dag = TestCodeChangeBypass._dag()
         calculate_nodes_to_run(dag, ["proj.parent", "proj.child"])
         assert cast(MaterialisationNode, dag.nodes["child"]).reason == (
-            "Parent parent's code changed; rebuilding inside the window."
+            "Parent parent's code changed."
         )
 
     def test_upstream_rebuilt_reason_is_stored_on_dirty_node(self):

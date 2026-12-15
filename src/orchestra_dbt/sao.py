@@ -167,7 +167,7 @@ def _should_mark_dirty(
                 parent.node_type == NodeType.MATERIALISATION
                 and cast(MaterialisationNode, parent).code_changed
             ):
-                return True, f"Parent {u}'s code changed; rebuilding inside the window."
+                return True, f"Parent {u}'s code changed."
 
     should_be_dirty = False
     reason = None
