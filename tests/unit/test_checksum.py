@@ -178,6 +178,7 @@ class TestNormaliseModelSql:
             "create function f() as $body1$ select 1 -- c $body1$",
             "{% raw %} -- x {% endraw %}",
             "{%- raw -%} -- x {%- endraw -%}",
+            "{%+ raw +%} -- x {%+ endraw +%}",
             "select 1 /* outer /* inner */ still comment */",
             "select 'unterminated",
             "select 1 /* unterminated",

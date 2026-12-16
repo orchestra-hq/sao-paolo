@@ -10,7 +10,7 @@ _JINJA_OPENERS = ("{{", "{%", "{#")
 _JINJA_CLOSERS = {"{{": "}}", "{%": "%}"}
 # Opening delimiter of a dollar-quoted string: `$$` or `$tag$`.
 _DOLLAR_QUOTE = re.compile(r"\$(?:[A-Za-z_][A-Za-z0-9_]*)?\$")
-_RAW_TAG = re.compile(r"\{%-?\s*raw\s*-?%\}")
+_RAW_TAG = re.compile(r"\{%[+-]?\s*raw\s*[+-]?%\}")
 
 
 class _UnsupportedSql(Exception):
