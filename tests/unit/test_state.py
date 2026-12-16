@@ -25,6 +25,7 @@ from src.orchestra_dbt.state import (
     StateLoadError,
     StateSaveError,
     _load_run_results,
+    get_last_updated_from_run_results,
     load_state,
     save_state,
     update_state,
@@ -309,6 +310,21 @@ class TestUpdateState:
             2024, 1, 1, 12, 0, 0, tzinfo=UTC
         )
         assert state.state["model.test_project.model_a"].sources == {}
+
+    @patch("src.orchestra_dbt.state.load_json")
+    def test_last_updated_ignores_warn_error_models_and_test_statuses(
+        self, mock_load_json, tmp_path
+    ):
+        """With --warn-error dbt reports a warned model as "error", so it isn't saved."""
+        timing = [{"name": "execute", "completed_at": "2024-01-01T12:00:00Z"}]
+        mock_load_json.return_value = {
+            "results": [
+                {"unique_id": "model.p.a", "status": "error", "timing": timing},
+                {"unique_id": "test.p.not_null_a", "status": "warn", "timing": timing},
+            ]
+        }
+
+        assert get_last_updated_from_run_results("model.p.a", tmp_path) is None
 
     @patch("src.orchestra_dbt.state.load_json")
     def test_update_state_with_source_parents(self, mock_load_json, tmp_path):
