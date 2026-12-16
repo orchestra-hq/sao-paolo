@@ -31,32 +31,49 @@ def calculate_freshness_on_node(
     from_external_package: bool,
     depends_on_nodes: list[str] | None,
     seed_state_orchestration: bool = False,
-) -> tuple[Freshness, str]:
+) -> tuple[Freshness, str, bool]:
+    """Returns (freshness, reason, code_changed). code_changed: the checksum differs
+    from the one in state, and is reliable (state is tracked for this node)."""
+    code_changed = (
+        track_state
+        and asset_external_id in state.state
+        and checksum != state.state[asset_external_id].checksum
+    )
     if resource_type == "snapshot":
         # Note: currently, we always run snapshots. Need to configure how to propagate
         # the ability not to run snapshots via tags/meta.
-        return Freshness.DIRTY, "Snapshot is always dirty."
+        return Freshness.DIRTY, "Snapshot is always dirty.", code_changed
 
     if not track_state:
-        return Freshness.DIRTY, "State orchestration for this node is disabled."
+        return Freshness.DIRTY, "State orchestration for this node is disabled.", False
 
     if from_external_package and not depends_on_nodes:
         return (
             Freshness.DIRTY,
             "Model from external package without parent dependencies - skipping state orchestration.",
+            code_changed,
         )
 
     if resource_type == "seed" and not seed_state_orchestration:
-        return Freshness.DIRTY, "State orchestration for seeds currently disabled."
+        return (
+            Freshness.DIRTY,
+            "State orchestration for seeds currently disabled.",
+            code_changed,
+        )
 
     if asset_external_id not in state.state:
         return (
             Freshness.DIRTY,
             f"{resource_type.capitalize()} not previously seen in state.",
+            False,
         )
     if checksum != state.state[asset_external_id].checksum:
-        return Freshness.DIRTY, "Checksum changed since last run."
-    return Freshness.CLEAN, f"{resource_type.capitalize()} in same state as last run."
+        return Freshness.DIRTY, "Checksum changed since last run.", True
+    return (
+        Freshness.CLEAN,
+        f"{resource_type.capitalize()} in same state as last run.",
+        False,
+    )
 
 
 def construct_dag(
@@ -124,7 +141,7 @@ def construct_dag(
                     track_state = False
                     checksum = str(node["checksum"]["checksum"])
 
-                freshness, reason = calculate_freshness_on_node(
+                freshness, reason, code_changed = calculate_freshness_on_node(
                     asset_external_id,
                     checksum,
                     state,
@@ -142,6 +159,8 @@ def construct_dag(
                         node.get("config", {}), node_id
                     ),
                     freshness=freshness,
+                    code_changed=code_changed,
+                    fqn=".".join(node["fqn"]) if node.get("fqn") else None,
                     dbt_path=dbt_path,
                     reason=reason,
                     sources=(
