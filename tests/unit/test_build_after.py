@@ -126,11 +126,13 @@ class TestParseLagTolerance:
             ("1M", 2630016),  # months
             ("1y", 31557600),
             ("3000ms", 3),
-            (90, 90),
-            ({"count": 30, "period": "second", "updates_on": None}, 30),  # dbt-oss
+            # dbt-oss manifest form
+            ({"count": 30, "period": "second", "updates_on": None}, 30),
+            ({"count": 0, "period": "minute"}, 0),
+            ({"count": 2, "period": "day"}, 172800),
         ],
     )
-    def test_valid(self, value: str | int | dict, expected: int):
+    def test_valid(self, value: str | dict, expected: int):
         assert parse_lag_tolerance_seconds(value) == expected
 
     @pytest.mark.parametrize(
@@ -145,7 +147,11 @@ class TestParseLagTolerance:
             "1millisecond",
             "4 fortnights",
             True,
+            90,  # dbt needs a unit
             {},
+            {"count": "1", "period": "hour"},
+            {"count": -1, "period": "hour"},
+            {"count": 1, "period": "year"},
         ],
     )
     def test_invalid(self, value: str | int | dict):

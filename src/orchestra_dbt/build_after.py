@@ -25,18 +25,20 @@ def parse_build_after_duration_minutes(build_after: dict[str, str | int]) -> int
     return count * mins_multiplier
 
 
+def _as_dict(value: object, name: str, node_id: str) -> dict:
+    """A config block as a dict: missing is empty, anything else is warned about."""
+    if value is None or isinstance(value, dict):
+        return value or {}
+    log_warn(f"Ignoring malformed {name} config on {node_id}: {value!r}")
+    return {}
+
+
 def parse_freshness_config(config: dict, node_id: str = "") -> FreshnessConfig:
     """The `state` block wins; each key falls back to `build_after`."""
     freshness_config = FreshnessConfig()
-    state = config.get("state") or {}
-    freshness = config.get("freshness") or {}
-    build_after = (
-        freshness.get("build_after") if isinstance(freshness, dict) else {}
-    ) or {}
-    if not isinstance(state, dict) or not isinstance(build_after, dict):
-        log_warn(f"Ignoring malformed state/freshness config on {node_id}.")
-        state = state if isinstance(state, dict) else {}
-        build_after = build_after if isinstance(build_after, dict) else {}
+    state = _as_dict(config.get("state"), "state", node_id)
+    freshness = _as_dict(config.get("freshness"), "freshness", node_id)
+    build_after = _as_dict(freshness.get("build_after"), "build_after", node_id)
 
     if state.get("lag_tolerance") is not None:
         try:
