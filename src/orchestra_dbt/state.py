@@ -83,7 +83,8 @@ def get_last_updated_from_run_results(
 ) -> datetime | None:
     try:
         for r in _load_run_results(target_dir).get("results", []):
-            if r["unique_id"] == node_id and r["status"] == "success":
+            # dbt v2 reports "warn" for a model that built but raised warnings.
+            if r["unique_id"] == node_id and r["status"] in ("success", "warn"):
                 return r["timing"][-1]["completed_at"]
     except Exception as e:
         log_warn(f"Failed to get last updated from run results for '{node_id}': {e}")

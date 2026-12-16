@@ -264,14 +264,17 @@ class TestUpdateState:
         yield
         _load_run_results.cache_clear()
 
+    @pytest.mark.parametrize("status", ["success", "warn"])
     @patch("src.orchestra_dbt.state.load_json")
-    def test_update_state_with_model_and_run_results(self, mock_load_json, tmp_path):
-        """Test updating state with a model node that has successful run results."""
+    def test_update_state_with_model_and_run_results(
+        self, mock_load_json, status, tmp_path
+    ):
+        """Test updating state with a model node that was built."""
         mock_load_json.return_value = {
             "results": [
                 {
                     "unique_id": "model.test_project.model_a",
-                    "status": "success",
+                    "status": status,
                     "timing": [
                         {"name": "compile", "started_at": "2024-01-01T10:00:00Z"},
                         {"name": "execute", "completed_at": "2024-01-01T12:00:00Z"},
