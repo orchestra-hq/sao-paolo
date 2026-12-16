@@ -9,7 +9,8 @@ from .utils import load_seed_bytes
 _JINJA_OPENERS = ("{{", "{%", "{#")
 _JINJA_CLOSERS = {"{{": "}}", "{%": "%}"}
 # Opening delimiter of a dollar-quoted string: `$$` or `$tag$`.
-_DOLLAR_QUOTE = re.compile(r"\$[A-Za-z_]*\$")
+_DOLLAR_QUOTE = re.compile(r"\$(?:[A-Za-z_][A-Za-z0-9_]*)?\$")
+_RAW_TAG = re.compile(r"\{%-?\s*raw\s*-?%\}")
 
 
 class _UnsupportedSql(Exception):
@@ -75,8 +76,8 @@ def normalise_model_sql(raw_code: str) -> str | None:
     whitespace (comments included) to one space. Quoted strings, quoted
     identifiers and `{{ }}` / `{% %}` blocks are kept exactly, so a `--` inside
     them is not a comment. Deliberately conservative: anything ambiguous, such
-    as backslashes in quotes, Jinja inside quotes or SQL comments, dollar
-    quoting or `{% raw %}`, returns None.
+    as backslashes in quotes, Jinja inside quotes or SQL comments, nested
+    block comments, dollar quoting or `{% raw %}`, returns None.
     """
     out: list[str] = []
     pending_space = False
@@ -104,7 +105,7 @@ def normalise_model_sql(raw_code: str) -> str | None:
             elif raw_code.startswith(("{{", "{%"), i):
                 end = _jinja_block_end(raw_code, i, _JINJA_CLOSERS[raw_code[i : i + 2]])
                 block = raw_code[i:end]
-                if block.strip("{%- ").startswith("raw"):
+                if _RAW_TAG.fullmatch(block):
                     raise _UnsupportedSql("{% raw %} block")
                 emit(block)
                 i = end
@@ -122,6 +123,9 @@ def normalise_model_sql(raw_code: str) -> str | None:
                 end = raw_code.find("*/", i + 2)
                 if end == -1:
                     raise _UnsupportedSql("unterminated block comment")
+                if "/*" in raw_code[i + 2 : end]:
+                    # Some dialects nest block comments, others don't.
+                    raise _UnsupportedSql("nested block comment")
                 _check_sql_comment(raw_code[i : end + 2])
                 pending_space = True
                 i = end + 2

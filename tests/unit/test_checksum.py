@@ -158,6 +158,11 @@ class TestNormaliseModelSql:
             "{{ var('--x', \"%}\") }}"
         )
 
+    def test_jinja_names_starting_with_raw_are_normalised(self):
+        assert normalise_model_sql("select * from {{ raw_table }}  -- c") == (
+            "select * from {{ raw_table }}"
+        )
+
     def test_comment_is_a_token_separator(self):
         assert normalise_model_sql("a/*x*/b") == "a b"
         assert normalise_model_sql("a--x\nb") == "a b"
@@ -170,7 +175,10 @@ class TestNormaliseModelSql:
             "select 1 -- {{ config(materialized='table') }}",  # Jinja renders here
             "select 1 /* {% if x %} */",
             "create function f() as $$ select 1 -- c $$",
+            "create function f() as $body1$ select 1 -- c $body1$",
             "{% raw %} -- x {% endraw %}",
+            "{%- raw -%} -- x {%- endraw -%}",
+            "select 1 /* outer /* inner */ still comment */",
             "select 'unterminated",
             "select 1 /* unterminated",
             "{# unterminated",

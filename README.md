@@ -179,7 +179,7 @@ Stateful orchestration only runs for `dbt build`, `dbt run`, and `dbt test`. Oth
 
 ### What counts as a model code change
 
-`orc` compares a hash of each model's SQL with the one saved in state. Comments (`--`, `/* */` and `{# #}`) and whitespace are ignored, so reformatting a model or editing its comments doesn't rebuild it or its `lag_tolerance` children. Text inside quoted strings, quoted identifiers and `{{ }}` / `{% %}` blocks is compared exactly. Where a model's SQL is ambiguous (a backslash or Jinja inside quotes, Jinja inside a SQL comment, dollar quoting, or `{% raw %}`), `orc` hashes the raw file instead, so any edit to it counts.
+`orc` compares a hash of each model's SQL with the one saved in state. Comments (`--`, `/* */` and `{# #}`) are ignored and each run of whitespace counts as one space, so changing a model's line breaks or indentation, or editing its comments, doesn't rebuild it or its `lag_tolerance` children. Spacing between tokens still counts (`a,b` and `a, b` differ). Text inside quoted strings, quoted identifiers and `{{ }}` / `{% %}` blocks is compared exactly. Where a model's SQL is ambiguous (a backslash or Jinja inside quotes, Jinja inside a SQL comment, nested block comments, dollar quoting, or `{% raw %}`), `orc` hashes the raw file instead, so any edit to it counts.
 
 State saved by earlier versions migrates to the new hash on the next run that sees each model, without a rebuild. Until a model's state migrates, a comment edit to that model still rebuilds it once.
 
