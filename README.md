@@ -177,6 +177,12 @@ Stateful orchestration only runs for `dbt build`, `dbt run`, and `dbt test`. Oth
 | `true` | `build`, `run`, `test` + `--full-refresh` | `orc` skips reuse decisions for this invocation, runs dbt directly, then still updates/saves state after execution. |
 | `true` | other command (for example `seed`, `docs generate`) | `orc` passes through to dbt unchanged. |
 
+### What counts as a model code change
+
+`orc` compares a hash of each model's SQL with the one saved in state. Comments (`--`, `/* */` and `{# #}`) and whitespace are ignored, so reformatting a model or editing its comments doesn't rebuild it or its `lag_tolerance` children. Text inside quoted strings, quoted identifiers and `{{ }}` / `{% %}` blocks is compared exactly. Where a model's SQL is ambiguous (a backslash or Jinja inside quotes, Jinja inside a SQL comment, dollar quoting, or `{% raw %}`), `orc` hashes the raw file instead, so any edit to it counts.
+
+State saved by earlier versions migrates to the new hash on the next run that sees each model, without a rebuild. Until a model's state migrates, a comment edit to that model still rebuilds it once.
+
 ### Reused nodes and data tests
 
 When `orc` reuses (skips) an up-to-date node, it preserves dbt's default rule for data tests: **a test runs if _any_ of its models is being built**, even when its other parent models are being reused. Without this, dbt's default "eager" exclusion drops a test as soon as one of its parents is excluded — so a singular test that joins a freshly-built model to a reused one would silently stop running.
