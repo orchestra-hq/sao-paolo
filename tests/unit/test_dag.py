@@ -5,6 +5,7 @@ from pathlib import Path
 import pytest
 
 import src.orchestra_dbt.dag as dag_module
+from src.orchestra_dbt.checksum import calculate_checksum
 from src.orchestra_dbt.config import OrchestraDbtSettings
 from src.orchestra_dbt.dag import calculate_freshness_on_node, construct_dag
 from src.orchestra_dbt.models import (
@@ -18,6 +19,7 @@ from src.orchestra_dbt.models import (
     StateApiModel,
     StateItem,
 )
+from src.orchestra_dbt.sao import calculate_nodes_to_run
 from src.orchestra_dbt.target_finder import find_project_dir
 
 # Model checksums of the `raw_code` in `sample_manifest`.
@@ -576,3 +578,153 @@ class TestConstructDag:
         node = dag.nodes["model.test_project.my_model"]
         assert isinstance(node, MaterialisationNode)
         assert node.relation_name == "my_model"
+
+
+def _v1_checksum(raw_code: str) -> str:
+    return sha256(raw_code.strip().encode()).hexdigest()
+
+
+def _model_checksum(raw_code: str) -> str:
+    checksum = calculate_checksum("model", "ignored", "m.sql", raw_code)
+    assert checksum
+    return checksum
+
+
+class TestFormattingOnlyChanges:
+    """ENG-13008: comment and whitespace edits don't rebuild a model, and state
+    written with the old `sha256(raw_code.strip())` formula migrates for free."""
+
+    PARENT_SQL = "select id,\n    amount\nfrom {{ source('s', 't') }}\n"
+    CHILD_SQL = "select * from {{ ref('parent') }}"
+    RECENT = datetime(2099, 1, 1, tzinfo=UTC)
+
+    @classmethod
+    def _manifest(cls, parent_sql: str) -> dict:
+        def model(name: str, raw_code: str, config: dict, deps: list[str]) -> dict:
+            return {
+                "resource_type": "model",
+                "checksum": {"checksum": "dbt-native"},
+                "raw_code": raw_code,
+                "config": config,
+                "package_name": "proj",
+                "original_file_path": f"models/{name}.sql",
+                "depends_on": {"nodes": deps},
+                "fqn": ["proj", name],
+            }
+
+        return {
+            "metadata": {"project_name": "proj"},
+            "child_map": {},
+            "nodes": {
+                "model.proj.parent": model("parent", parent_sql, {}, []),
+                "model.proj.child": model(
+                    "child",
+                    cls.CHILD_SQL,
+                    {"state": {"lag_tolerance": "1h"}},
+                    ["model.proj.parent"],
+                ),
+            },
+        }
+
+    @classmethod
+    def _state(cls, parent_checksum: str, child_checksum: str) -> StateApiModel:
+        return StateApiModel(
+            state={
+                "model.proj.parent": StateItem(
+                    last_updated=cls.RECENT, checksum=parent_checksum, sources={}
+                ),
+                "model.proj.child": StateItem(
+                    last_updated=cls.RECENT, checksum=child_checksum, sources={}
+                ),
+            }
+        )
+
+    def _dag(
+        self, monkeypatch: pytest.MonkeyPatch, dag_paths, parent_sql: str, state
+    ) -> dict[str, MaterialisationNode]:
+        manifest = self._manifest(parent_sql)
+        monkeypatch.setattr(dag_module, "load_json", lambda _: manifest)
+        dag = construct_dag(
+            SourceFreshness(sources={}),
+            state,
+            OrchestraDbtSettings(local_run=True),
+            **dag_paths,
+        )
+        calculate_nodes_to_run(dag, selected_fqns=["proj.parent", "proj.child"])
+        return {
+            k: n for k, n in dag.nodes.items() if isinstance(n, MaterialisationNode)
+        }
+
+    @pytest.mark.parametrize(
+        "edited",
+        [
+            "select id,  amount\n\nfrom {{ source('s', 't') }}",
+            "-- why\nselect id, /* keep */ amount\nfrom {{ source('s', 't') }}",
+            "{# note #}\nselect id,\n    amount\nfrom {{ source('s', 't') }}",
+        ],
+        ids=["whitespace", "sql-comment", "jinja-comment"],
+    )
+    def test_formatting_only_edit_is_clean_and_not_a_code_change(
+        self, monkeypatch: pytest.MonkeyPatch, dag_paths, edited: str
+    ):
+        state = self._state(
+            _model_checksum(self.PARENT_SQL), _model_checksum(self.CHILD_SQL)
+        )
+        nodes = self._dag(monkeypatch, dag_paths, edited, state)
+        parent = nodes["model.proj.parent"]
+        assert parent.freshness == Freshness.CLEAN
+        assert parent.reason == "Model in same state as last run."
+        assert parent.code_changed is False
+        assert parent.stored_checksum_outdated is False
+        # The lag_tolerance child isn't forced to rebuild by a formatting edit.
+        assert nodes["model.proj.child"].freshness == Freshness.CLEAN
+
+    def test_real_sql_edit_is_dirty_and_rebuilds_lag_tolerance_child(
+        self, monkeypatch: pytest.MonkeyPatch, dag_paths
+    ):
+        state = self._state(
+            _model_checksum(self.PARENT_SQL), _model_checksum(self.CHILD_SQL)
+        )
+        edited = self.PARENT_SQL.replace("amount", "amount * 2")
+        nodes = self._dag(monkeypatch, dag_paths, edited, state)
+        parent = nodes["model.proj.parent"]
+        assert parent.freshness == Freshness.DIRTY
+        assert parent.reason == "Checksum changed since last run."
+        assert parent.code_changed is True
+        assert nodes["model.proj.child"].freshness == Freshness.DIRTY
+
+    def test_old_formula_state_is_clean_and_flagged_for_migration(
+        self, monkeypatch: pytest.MonkeyPatch, dag_paths
+    ):
+        state = self._state(_v1_checksum(self.PARENT_SQL), _v1_checksum(self.CHILD_SQL))
+        nodes = self._dag(monkeypatch, dag_paths, self.PARENT_SQL, state)
+        parent = nodes["model.proj.parent"]
+        assert parent.freshness == Freshness.CLEAN
+        assert parent.code_changed is False
+        assert parent.stored_checksum_outdated is True
+        assert parent.checksum == _model_checksum(self.PARENT_SQL)
+        assert "will be migrated" in parent.reason
+        # Already-normalised SQL hashes the same under both formulas.
+        child = nodes["model.proj.child"]
+        assert child.freshness == Freshness.CLEAN
+        assert child.stored_checksum_outdated is False
+
+    def test_old_formula_state_with_real_edit_is_dirty(
+        self, monkeypatch: pytest.MonkeyPatch, dag_paths
+    ):
+        state = self._state(_v1_checksum(self.PARENT_SQL), _v1_checksum(self.CHILD_SQL))
+        edited = self.PARENT_SQL.replace("amount", "amount * 2")
+        parent = self._dag(monkeypatch, dag_paths, edited, state)["model.proj.parent"]
+        assert parent.freshness == Freshness.DIRTY
+        assert parent.code_changed is True
+        assert parent.stored_checksum_outdated is False
+
+    def test_old_formula_state_with_comment_edit_is_dirty_once(
+        self, monkeypatch: pytest.MonkeyPatch, dag_paths
+    ):
+        """Unmigrated state can't tell a comment edit apart: rebuild once, as today."""
+        state = self._state(_v1_checksum(self.PARENT_SQL), _v1_checksum(self.CHILD_SQL))
+        parent = self._dag(monkeypatch, dag_paths, "-- c\n" + self.PARENT_SQL, state)[
+            "model.proj.parent"
+        ]
+        assert parent.freshness == Freshness.DIRTY

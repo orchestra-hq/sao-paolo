@@ -26,6 +26,7 @@ from src.orchestra_dbt.state import (
     StateSaveError,
     _load_run_results,
     load_state,
+    migrate_stored_checksums,
     save_state,
     update_state,
 )
@@ -1446,3 +1447,116 @@ class TestAzureStateBackend:
         backend = AzureStateBackend("myaccount", "mycontainer", "state.json")
         with pytest.raises(StateLoadError, match="initialize Azure client"):
             backend.load()
+
+
+class TestMigrateStoredChecksums:
+    @staticmethod
+    def _node(asset_id: str, checksum: str, outdated: bool) -> MaterialisationNode:
+        return MaterialisationNode(
+            asset_external_id=asset_id,
+            checksum=checksum,
+            dbt_path=f"{asset_id}.sql",
+            file_path=f"{asset_id}.sql",
+            freshness_config=FreshnessConfig(),
+            freshness=Freshness.CLEAN,
+            reason="",
+            sources={},
+            stored_checksum_outdated=outdated,
+        )
+
+    def test_reused_node_migrates_checksum_only(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path
+    ):
+        p = tmp_path / "st.json"
+        p.write_text('{"state": {}}', encoding="utf-8")
+        monkeypatch.chdir(tmp_path)
+        monkeypatch.delenv("ORCHESTRA_API_KEY", raising=False)
+        monkeypatch.setenv("ORCHESTRA_STATE_FILE", str(p))
+
+        built_at = datetime(2024, 1, 1, tzinfo=UTC)
+        source_at = datetime(2024, 1, 2, tzinfo=UTC)
+        stored = {
+            "reused": StateItem(
+                last_updated=built_at, checksum="old", sources={"s": source_at}
+            ),
+            "built": StateItem(last_updated=built_at, checksum="old", sources={}),
+            "current": StateItem(last_updated=built_at, checksum="new", sources={}),
+        }
+        save_state(
+            StateApiModel(state=dict(stored)),
+            updated_asset_external_ids=set(stored),
+            settings=_SETTINGS,
+        )
+        state = load_state(_SETTINGS)
+        dag = ParsedDag(
+            nodes={
+                "reused": self._node("reused", "new", outdated=True),
+                "built": self._node("built", "new", outdated=True),
+                "current": self._node("current", "new", outdated=False),
+            },
+            edges=[],
+        )
+        # This run built "built" (update_state wrote it); "reused" was skipped.
+        rebuilt_at = datetime(2024, 1, 3, tzinfo=UTC)
+        state.state["built"] = StateItem(
+            last_updated=rebuilt_at, checksum="new", sources={}
+        )
+
+        migrations = migrate_stored_checksums(
+            state, dag, skip_asset_external_ids={"built"}
+        )
+        assert migrations == {"reused": "old"}
+        save_state(
+            state,
+            updated_asset_external_ids={"built"},
+            settings=_SETTINGS,
+            checksum_migrations=migrations,
+        )
+
+        saved = load_state(_SETTINGS).state
+        assert saved["reused"] == StateItem(
+            last_updated=built_at, checksum="new", sources={"s": source_at}
+        )
+        assert saved["built"].checksum == "new"
+        assert saved["built"].last_updated == rebuilt_at
+        assert saved["current"] == stored["current"]
+
+        # A second run has nothing left to migrate.
+        dag.nodes["reused"] = self._node("reused", "new", outdated=False)
+        dag.nodes["built"] = self._node("built", "new", outdated=False)
+        reloaded = load_state(_SETTINGS)
+        assert migrate_stored_checksums(reloaded, dag, set()) == {}
+        assert reloaded.state == saved
+
+    def test_migration_keeps_concurrent_newer_entry(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path
+    ):
+        p = tmp_path / "st.json"
+        p.write_text('{"state": {}}', encoding="utf-8")
+        monkeypatch.chdir(tmp_path)
+        monkeypatch.delenv("ORCHESTRA_API_KEY", raising=False)
+        monkeypatch.setenv("ORCHESTRA_STATE_FILE", str(p))
+
+        old = StateItem(
+            last_updated=datetime(2024, 1, 1, tzinfo=UTC), checksum="old", sources={}
+        )
+        save_state(
+            StateApiModel(state={"m": old}),
+            updated_asset_external_ids={"m"},
+            settings=_SETTINGS,
+        )
+        state = load_state(_SETTINGS)
+        dag = ParsedDag(nodes={"m": self._node("m", "new", outdated=True)}, edges=[])
+        migrations = migrate_stored_checksums(state, dag, set())
+
+        # A concurrent run rebuilds "m" with an edit before this run saves.
+        concurrent = StateItem(
+            last_updated=datetime(2024, 1, 5, tzinfo=UTC), checksum="edited", sources={}
+        )
+        save_state(
+            StateApiModel(state={"m": concurrent}),
+            updated_asset_external_ids={"m"},
+            settings=_SETTINGS,
+        )
+        save_state(state, set(), settings=_SETTINGS, checksum_migrations=migrations)
+        assert load_state(_SETTINGS).state["m"] == concurrent
