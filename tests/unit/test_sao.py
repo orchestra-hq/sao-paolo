@@ -152,7 +152,10 @@ class TestShouldMarkDirtyFromSingleUpstream:
                     reason="Node not seen before",
                     freshness_config=FreshnessConfig(),
                 ),
-                (True, None),
+                (
+                    True,
+                    "Source source.test has new data since last build. No window.",
+                ),
             ),
             # Clean Source -> Model with invalid config
             (
@@ -214,7 +217,10 @@ class TestShouldMarkDirtyFromSingleUpstream:
                     freshness_config=FreshnessConfig(sla_seconds=900),
                     reason="Node not seen before",
                 ),
-                (True, None),
+                (
+                    True,
+                    "Source source.test has new data since last build. Window of 15 minutes has passed.",
+                ),
             ),
             # Clean parent Model -> parent updated a while ago
             (
@@ -295,7 +301,10 @@ class TestShouldMarkDirtyFromSingleUpstream:
                     freshness_config=FreshnessConfig(sla_seconds=900),
                     reason="Node not seen before",
                 ),
-                (True, None),
+                (
+                    True,
+                    "Upstream model.a was built more recently. Window of 15 minutes has passed.",
+                ),
             ),
         ],
     )
@@ -960,3 +969,20 @@ class TestInheritedWindowClock:
         calculate_nodes_to_run(dag)
         reason = cast(MaterialisationNode, dag.nodes["grandparent"]).reason
         assert "Window counted from child's last build." in reason
+
+
+class TestRebuildReasons:
+    def test_code_change_bypass_names_the_parent(self):
+        dag = TestCodeChangeBypass._dag()
+        calculate_nodes_to_run(dag, ["proj.parent", "proj.child"])
+        assert cast(MaterialisationNode, dag.nodes["child"]).reason == (
+            "Parent parent's code changed."
+        )
+
+    def test_upstream_rebuilt_reason_is_stored_on_dirty_node(self):
+        dag = TestCodeChangeBypass._dag(bypass=False)
+        child = cast(MaterialisationNode, dag.nodes["child"])
+        child.freshness_config.sla_seconds = None
+        calculate_nodes_to_run(dag, ["proj.parent", "proj.child"])
+        assert child.freshness == Freshness.DIRTY
+        assert child.reason == "Upstream parent is being rebuilt. No window."

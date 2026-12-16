@@ -16,7 +16,14 @@ from .config import (
 from .constants import SERVICE_NAME
 from .dag import construct_dag
 from .full_refresh_finder import is_full_refresh_requested
-from .logger import log_debug, log_error, log_info, log_reused_nodes, log_warn
+from .logger import (
+    log_debug,
+    log_error,
+    log_info,
+    log_rebuilt_nodes,
+    log_reused_nodes,
+    log_warn,
+)
 from .ls import get_nodes_to_run
 from .models import (
     MaterialisationNode,
@@ -252,18 +259,21 @@ def main(args: tuple[str, ...]) -> None:
     if settings.verify_relations_exist:
         apply_relation_existence_gate(parsed_dag, paths_to_run, list(dbt_args))
 
+    # `run` builds models only, `build` everything, `test` nothing.
+    rebuilt_prefixes: tuple[str, ...] = {
+        "build": ("model.", "seed.", "snapshot."),
+        "run": ("model.",),
+    }.get(dbt_args[1], ())
+
     # Edit the DAG inline.
     calculate_nodes_to_run(
         parsed_dag,
         selected_fqns=nodes_to_run.selectors if nodes_to_run else None,
-        # `run` builds models only, `build` everything, `test` nothing.
-        rebuilt_prefixes={
-            "build": ("model.", "seed.", "snapshot."),
-            "run": ("model.",),
-        }.get(dbt_args[1], ()),
+        rebuilt_prefixes=rebuilt_prefixes,
     )
 
     nodes_to_reuse: dict[str, MaterialisationNode] = {}
+    nodes_to_rebuild: dict[str, MaterialisationNode] = {}
     node_count = 0
     for node_id, node in parsed_dag.nodes.items():
         if node.node_type != NodeType.MATERIALISATION:
@@ -274,8 +284,11 @@ def main(args: tuple[str, ...]) -> None:
         node_count += 1
         if materialisation_node.freshness == Freshness.CLEAN:
             nodes_to_reuse[node_id] = materialisation_node
+        elif node_id.startswith(rebuilt_prefixes):
+            nodes_to_rebuild[node_id] = materialisation_node
 
     log_reused_nodes(nodes_to_reuse)
+    log_rebuilt_nodes(nodes_to_rebuild)
     log_info(f"{len(nodes_to_reuse)}/{node_count} nodes reused.")
 
     if len(nodes_to_reuse) != 0:
