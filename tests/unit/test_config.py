@@ -318,8 +318,8 @@ def test_env_state_file_resolves_from_cwd_not_project_dir(
     "toml, env, expected",
     [
         ("", None, None),
-        ('"45m"', None, 45),
-        ('"45m"', "2h", 120),
+        ('"45m"', None, 2700),
+        ('"45m"', "2h", 7200),
     ],
 )
 def test_default_lag_tolerance(
@@ -336,7 +336,7 @@ def test_default_lag_tolerance(
     if env:
         monkeypatch.setenv("ORCHESTRA_DEFAULT_LAG_TOLERANCE", env)
     settings = load_orchestra_dbt_settings(tmp_path)
-    assert settings.default_lag_tolerance_minutes == expected
+    assert settings.default_lag_tolerance_seconds == expected
 
 
 @pytest.mark.parametrize(
