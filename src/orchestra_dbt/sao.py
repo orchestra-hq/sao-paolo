@@ -41,8 +41,34 @@ def build_dependency_graphs(
     return children, parents, in_degree
 
 
+def window_start(
+    node: MaterialisationNode, dag: ParsedDag
+) -> tuple[datetime | None, str | None]:
+    """When the node's window started, and the child it was counted from: the last
+    build of the child it takes its window from (following the chain), else its
+    own last build (with no child)."""
+    clock_node, clock_id, seen = node, None, set()
+    while (
+        clock_node.freshness_config.clock_from
+        and clock_node.freshness_config.clock_from not in seen
+    ):
+        child_id = clock_node.freshness_config.clock_from
+        seen.add(child_id)
+        child = dag.nodes.get(child_id)
+        if not isinstance(child, MaterialisationNode) or child.last_updated is None:
+            break
+        clock_node, clock_id = child, child_id
+    if clock_id is None:
+        return node.last_updated, None
+    return clock_node.last_updated, clock_id
+
+
 def should_mark_dirty_from_single_upstream(
-    upstream_id: str, upstream_node: Node, current_node: MaterialisationNode
+    upstream_id: str,
+    upstream_node: Node,
+    current_node: MaterialisationNode,
+    window_started: datetime | None = None,
+    window_from: str | None = None,
 ) -> tuple[bool, str | None]:
     if not current_node.last_updated:
         # This scenario should not occur as the node will be dirty already.
@@ -78,18 +104,17 @@ def should_mark_dirty_from_single_upstream(
     # An SLA (build_after) only holds a node back inside its freshness window; it is
     # not required for the catch-up comparison below.
     if current_node.freshness_config.minutes_sla:
+        started = window_started or current_node.last_updated
         minutes_since_last_updated: int = int(
-            (
-                datetime.now(tz=current_node.last_updated.tzinfo)
-                - current_node.last_updated
-            ).total_seconds()
-            / 60
+            (datetime.now(tz=started.tzinfo) - started).total_seconds() / 60
         )
 
         if minutes_since_last_updated < current_node.freshness_config.minutes_sla:
             reason = f"Model still within freshness config of {current_node.freshness_config.minutes_sla} minutes. Last updated {minutes_since_last_updated} minutes ago."
             if current_node.freshness_config.inherited_from:
                 reason += f" Config inherited from {current_node.freshness_config.inherited_from}."
+            if window_from:
+                reason += f" Window counted from {window_from}'s last build."
             return (False, reason)
 
     # A clean upstream still forces a rebuild if it ran more recently than this node
@@ -116,11 +141,14 @@ def _should_mark_dirty(
 ) -> tuple[bool, str | None]:
     should_be_dirty = False
     reason = None
+    started, started_from = window_start(node, dag)
     for upstream_id in upstream_ids:
         should_be_dirty, reason = should_mark_dirty_from_single_upstream(
             upstream_id=upstream_id,
             upstream_node=dag.nodes[upstream_id],
             current_node=node,
+            window_started=started,
+            window_from=started_from,
         )
         if node.freshness_config.updates_on == "all" and not should_be_dirty:
             return (

@@ -232,7 +232,9 @@ def main(args: tuple[str, ...]) -> None:
     )
 
     # Propagate freshness config to upstream nodes
-    propagate_freshness_config(parsed_dag)
+    propagate_freshness_config(
+        parsed_dag, default_minutes=settings.default_lag_tolerance_minutes
+    )
 
     if is_full_refresh_requested(list(dbt_args)):
         log_info("Full refresh detected. Stateful orchestration disabled.")

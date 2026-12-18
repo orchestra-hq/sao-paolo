@@ -7,6 +7,10 @@ from src.orchestra_dbt.build_after import (
     parse_freshness_config,
     propagate_freshness_config,
 )
+from src.orchestra_dbt.durations import (
+    parse_lag_tolerance_minutes,
+    parse_lag_tolerance_seconds,
+)
 from src.orchestra_dbt.models import (
     Edge,
     Freshness,
@@ -34,6 +38,9 @@ class TestBuildAfterDurationMinutes:
     def test_build_after_duration_minutes_invalid_count(self):
         with pytest.raises(TypeError, match="Invalid count"):
             parse_build_after_duration_minutes({"period": "minute", "count": "invalid"})
+
+
+BA = {"period": "day", "count": 1, "updates_on": "all"}
 
 
 class TestParseFreshnessConfig:
@@ -69,7 +76,104 @@ class TestParseFreshnessConfig:
     def test_parse_freshness_config(
         self, config_on_node: dict | None, expected: FreshnessConfig
     ):
-        assert parse_freshness_config(config_on_node) == expected
+        assert parse_freshness_config({"freshness": config_on_node}) == expected
+
+    @pytest.mark.parametrize(
+        "config, expected",
+        [
+            ({"state": {"lag_tolerance": "4h"}}, (240, "any")),
+            ({"state": {"lag_tolerance": "0s"}}, (0, "any")),
+            ({"state": {"require_fresh_data_from": "all"}}, (None, "all")),
+            (  # state wins over build_after
+                {"state": {"lag_tolerance": "30m"}, "freshness": {"build_after": BA}},
+                (30, "all"),
+            ),
+            (
+                {
+                    "state": {"require_fresh_data_from": "any"},
+                    "freshness": {"build_after": BA},
+                },
+                (1440, "any"),
+            ),
+            (  # malformed build_after warns instead of aborting the run
+                {"freshness": {"build_after": {"updates_on": "all"}}},
+                (None, "all"),
+            ),
+            (
+                {"freshness": {"build_after": {"count": 1, "period": "week"}}},
+                (None, "any"),
+            ),
+            ({"freshness": {"build_after": "1h"}}, (None, "any")),
+            ({"state": "4h", "freshness": "1h"}, (None, "any")),
+            (  # invalid lag_tolerance warns and falls back
+                {"state": {"lag_tolerance": "soon"}, "freshness": {"build_after": BA}},
+                (1440, "all"),
+            ),
+        ],
+    )
+    def test_state_block(self, config: dict, expected: tuple):
+        c = parse_freshness_config(config)
+        assert (c.minutes_sla, c.updates_on) == expected
+
+
+class TestParseLagTolerance:
+    @pytest.mark.parametrize(
+        "value, minutes",
+        [
+            ("0s", 0),
+            ("30s", 1),
+            ("45m", 45),
+            ("90s", 2),
+            ("4h", 240),
+            (f"{10**400}s", 10**400 // 60 + 1),
+        ],
+    )
+    def test_minutes_round_up(self, value: str, minutes: int):
+        assert parse_lag_tolerance_minutes(value) == minutes
+
+    @pytest.mark.parametrize(
+        "value, expected",
+        [
+            ("0s", 0),
+            ("45m", 2700),
+            ("1h30m", 5400),
+            ("4 hours", 14400),
+            ("2w", 1209600),
+            ("3wk", 1814400),
+            ("1M", 2630016),  # months
+            ("1y", 31557600),
+            ("3000ms", 3),
+            # dbt-oss manifest form
+            ({"count": 30, "period": "second", "updates_on": None}, 30),
+            ({"count": 0, "period": "minute"}, 0),
+            ({"count": 2, "period": "day"}, 172800),
+        ],
+    )
+    def test_valid(self, value: str | dict, expected: int):
+        assert parse_lag_tolerance_seconds(value) == expected
+
+    @pytest.mark.parametrize(
+        "value",
+        [
+            "",
+            "45",
+            "1h30",
+            "-5m",
+            "500ms",
+            "3H",
+            "1millisecond",
+            "4 fortnights",
+            True,
+            90,  # dbt needs a unit
+            {},
+            {"count": "1", "period": "hour"},
+            {"count": -1, "period": "hour"},
+            {"count": 1, "period": "year"},
+        ],
+    )
+    def test_invalid(self, value: str | int | dict):
+        with pytest.raises(ValueError):
+            parse_lag_tolerance_seconds(value)
 
 
 class TestPropagateFreshnessConfig:
@@ -378,3 +482,81 @@ class TestPropagateFreshnessConfig:
             cast(MaterialisationNode, dag.nodes["A"]).freshness_config.updates_on
             == "all"
         )
+
+
+def _node(minutes_sla: int | None = None) -> MaterialisationNode:
+    return MaterialisationNode(
+        asset_external_id="x",
+        freshness=Freshness.CLEAN,
+        checksum="1",
+        dbt_path="x.sql",
+        file_path="x.sql",
+        reason="",
+        sources={},
+        freshness_config=FreshnessConfig(minutes_sla=minutes_sla),
+    )
+
+
+class TestDefaultLagTolerance:
+    def test_parent_gets_min_of_explicit_child_and_default(self):
+        dag = ParsedDag(
+            nodes={
+                "P": _node(),
+                "A": _node(10),
+                "B": _node(),
+                "Q": _node(),
+                "C": _node(120),
+            },
+            edges=[
+                Edge(from_="P", to_="A"),
+                Edge(from_="P", to_="B"),
+                Edge(from_="Q", to_="C"),
+            ],
+        )
+        propagate_freshness_config(dag, default_minutes=45)
+        config = {
+            k: cast(MaterialisationNode, n).freshness_config
+            for k, n in dag.nodes.items()
+        }
+        assert (
+            config["B"].minutes_sla,
+            config["P"].minutes_sla,
+            config["Q"].minutes_sla,
+        ) == (45, 10, 45)
+        assert config["A"].minutes_sla == 10  # explicit config untouched
+
+
+def test_default_equal_to_children_is_not_credited_to_a_child():
+    dag = ParsedDag(
+        nodes={"P": _node(), "C": _node()}, edges=[Edge(from_="P", to_="C")]
+    )
+    propagate_freshness_config(dag, default_minutes=45)
+    config = cast(MaterialisationNode, dag.nodes["P"]).freshness_config
+    assert config.minutes_sla == 45
+    assert config.inherited_from is None
+
+
+@pytest.mark.parametrize(
+    "default, expected_sla, expected_clock_from, expected_inherited_from",
+    [
+        (None, 90, "C", "C"),  # inherits the child's window and clock
+        (90, 90, "C", None),  # tie with the default: child's clock, not credited
+        (45, 45, None, None),  # default is smaller: own window, own clock
+    ],
+)
+def test_clock_from(
+    default: int | None,
+    expected_sla: int,
+    expected_clock_from: str | None,
+    expected_inherited_from: str | None,
+):
+    dag = ParsedDag(
+        nodes={"P": _node(), "C": _node(90)}, edges=[Edge(from_="P", to_="C")]
+    )
+    propagate_freshness_config(dag, default_minutes=default)
+    config = cast(MaterialisationNode, dag.nodes["P"]).freshness_config
+    assert (config.minutes_sla, config.clock_from, config.inherited_from) == (
+        expected_sla,
+        expected_clock_from,
+        expected_inherited_from,
+    )
