@@ -20,7 +20,7 @@ from src.orchestra_dbt.source_freshness.fallbacks.registry import (
 def test_parse_query_timestamp_cell_datetimes() -> None:
     aware = datetime(2024, 6, 1, 10, 0, 0, tzinfo=UTC)
     assert parse_query_timestamp_cell(aware) is aware
-    naive = datetime(2024, 6, 1, 10, 0, 0)  # noqa: DTZ001
+    naive = aware.replace(tzinfo=None)
     out = parse_query_timestamp_cell(naive)
     assert out.tzinfo == pytz.UTC and out.replace(tzinfo=None) == naive
 

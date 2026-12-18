@@ -47,6 +47,19 @@ class TestGetArgsForLsStripsUnacceptedFlags:
                 *_OUTPUT,
             ]
 
+    def test_strips_dbt2_batch_tests(self):
+        """dbt 2.x's ls errors with "unexpected argument '--batch-tests'"."""
+        for flag in ("--batch-tests", "--no-batch-tests"):
+            assert get_args_for_ls(("-s", "x", flag, "-t", "prod")) == [
+                "ls",
+                *_RESOURCE_TYPES,
+                "-s",
+                "x",
+                "-t",
+                "prod",
+                *_OUTPUT,
+            ]
+
     def test_strips_value_flags_with_their_value(self):
         assert get_args_for_ls(("--threads", "8", "--select", "x")) == [
             "ls",
@@ -88,6 +101,30 @@ class TestGetArgsForLsStripsUnacceptedFlags:
             "x",
             *_OUTPUT,
         ]
+
+    def test_strips_more_dbt_v2_build_only_flags(self):
+        """dbt-oss 2.0.11's ls rejects these with "unexpected argument"."""
+        assert get_args_for_ls(
+            (
+                "--state-mode",
+                "read-write",
+                "--skip-checks",
+                "--skip-redundant-tests",
+                "--select",
+                "x",
+            )
+        ) == ["ls", *_RESOURCE_TYPES, "--select", "x", *_OUTPUT]
+
+    def test_strips_users_output_so_ours_applies(self):
+        """dbt 2.x build takes `--output table`; ls rejects that value."""
+        for user_output in (("--output", "table"), ("--output=table",)):
+            assert get_args_for_ls(("-s", "x", *user_output)) == [
+                "ls",
+                *_RESOURCE_TYPES,
+                "-s",
+                "x",
+                *_OUTPUT,
+            ]
 
     def test_keeps_flags_dbt_ls_accepts(self):
         assert get_args_for_ls(("--defer", "--state", "prod", "--target", "ci")) == [

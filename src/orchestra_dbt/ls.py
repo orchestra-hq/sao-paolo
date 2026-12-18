@@ -27,11 +27,19 @@ DBT_LS_ARGS_NOT_ACCEPTED = {
     "--store-failures",
     "--threads",
     # dbt 2.x only; its build/run/test args carry these, its list args do not.
+    "--batch-tests",
+    "--no-batch-tests",
     "--force-node-selection",
     "--generate-info-schema",
     "--info-schema-dir",
+    # ls takes --output too, but not all of build's values (e.g. `table`);
+    # get_args_for_ls appends its own `--output json` anyway.
+    "--output",
     "--run-cache-mode",
     "--sampled",
+    "--skip-checks",
+    "--skip-redundant-tests",
+    "--state-mode",
     "--static-analysis",
     "--with-sample",
 }
