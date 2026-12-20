@@ -164,6 +164,23 @@ az login   # once, for local dev
 orc dbt run
 ```
 
+### BigQuery backend
+
+To store your dbt state in a BigQuery table, install the optional dependency (`pip install 'dbt-orchestra[bigquery]'` or `uv sync --extra bigquery`). Credentials follow [Application Default Credentials (ADC)](https://cloud.google.com/docs/authentication/application-default-credentials) — run `gcloud auth application-default login` for local development, or set `GOOGLE_APPLICATION_CREDENTIALS`, or rely on the attached service account when running on GCP. The dataset must already exist; if the table does not exist yet, load starts with an empty state and save creates it. Queries run in the dataset's location. The identity needs `roles/bigquery.jobUser` on the project and `roles/bigquery.dataEditor` on the dataset (`roles/bigquery.dataViewer` is enough to load). The state file parameter expects a `bigquery://project.dataset.table` URI.
+
+The table has three columns: `asset_external_id` (STRING, one row per node), `item` (JSON) and `updated_at` (TIMESTAMP). Each save upserts only the nodes updated in that run and never deletes rows.
+
+```toml
+[tool.orchestra_dbt]
+use_stateful = true
+state_file = "bigquery://my-project.my_dataset.dbt_state"
+```
+
+```bash
+gcloud auth application-default login   # once, for local dev
+orc dbt run
+```
+
 ## Daily usage
 
 Stateful orchestration only runs for `dbt build`, `dbt run`, and `dbt test`. Other dbt subcommands are passed through to dbt unchanged.
@@ -259,7 +276,7 @@ For boolean settings, if the environment variable is **set**, the merged value i
 
 | Key | Type | Default | Purpose |
 | --- | --- | --- | --- |
-| `state_file` | string (optional) | — | Local JSON path, `s3://bucket/key`, `gs://bucket/key`, or `abfss://container@account.dfs.core.windows.net/key` for state (see [backend table](#state-backends) above). |
+| `state_file` | string (optional) | — | Local JSON path, `s3://bucket/key`, `gs://bucket/key`, `abfss://container@account.dfs.core.windows.net/key`, or `bigquery://project.dataset.table` for state (see [backend table](#state-backends) above). |
 | `use_stateful` | bool | `false` | Turn on stateful orchestration for supported dbt commands. |
 | `local_run` | bool | `true` | After reuse, revert patched files (typical for local iteration). |
 | `debug` | bool | `false` | Verbose logging. Read from the working directory's `pyproject.toml` (or `ORCHESTRA_DBT_DEBUG`), not the dbt project's. |
@@ -290,8 +307,8 @@ config:
 | Priority | Setting | Effect |
 | --- | --- | --- |
 | 1 | `ORCHESTRA_API_KEY` | Load/save state via Orchestra HTTP. When the API key is set, `ORCHESTRA_STATE_FILE` and `state_file` in `pyproject.toml` are **ignored** for choosing the state backend. |
-| 2 | `ORCHESTRA_STATE_FILE` | Path to a JSON file, or `s3://bucket/key`, `gs://bucket/key`, or `abfss://container@account.dfs.core.windows.net/key`. Relative file paths are resolved from the current working directory. Used only when `ORCHESTRA_API_KEY` is unset. |
-| 3 | `[tool.orchestra_dbt]` / `state_file` in `pyproject.toml` | Path to a JSON file, or `s3://bucket/key`, `gs://bucket/key`, or `abfss://container@account.dfs.core.windows.net/key`. Relative file paths are resolved from the directory that contains the **discovered** `pyproject.toml`; absolute paths are used as-is. Used only when `ORCHESTRA_API_KEY` is unset and `ORCHESTRA_STATE_FILE` is unset. |
+| 2 | `ORCHESTRA_STATE_FILE` | Path to a JSON file, or `s3://bucket/key`, `gs://bucket/key`, `abfss://container@account.dfs.core.windows.net/key`, or `bigquery://project.dataset.table`. Relative file paths are resolved from the current working directory. Used only when `ORCHESTRA_API_KEY` is unset. |
+| 3 | `[tool.orchestra_dbt]` / `state_file` in `pyproject.toml` | Path to a JSON file, or `s3://bucket/key`, `gs://bucket/key`, `abfss://container@account.dfs.core.windows.net/key`, or `bigquery://project.dataset.table`. Relative file paths are resolved from the directory that contains the **discovered** `pyproject.toml`; absolute paths are used as-is. Used only when `ORCHESTRA_API_KEY` is unset and `ORCHESTRA_STATE_FILE` is unset. |
 
 ### Warehouse adapters and implicit source freshness
 

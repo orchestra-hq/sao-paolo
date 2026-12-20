@@ -75,3 +75,17 @@ def resolved_state_backend(settings: OrchestraDbtSettings) -> StateBackend:
             return AzureStateBackend(
                 cfg.azure_account, cfg.azure_container, cfg.azure_key
             )
+        case StateBackendKind.BIGQUERY:
+            from .bigquery_table import BigQueryTableStateBackend
+
+            if (
+                cfg.bigquery_project is None
+                or cfg.bigquery_dataset is None
+                or cfg.bigquery_table is None
+            ):
+                raise RuntimeError(
+                    "State backend config is BIGQUERY but bigquery_project, bigquery_dataset, or bigquery_table is missing"
+                )
+            return BigQueryTableStateBackend(
+                cfg.bigquery_project, cfg.bigquery_dataset, cfg.bigquery_table
+            )

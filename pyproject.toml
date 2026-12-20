@@ -37,6 +37,7 @@ dev = [
     "basedpyright",
     "boto3",
     "cloud-storage-mocker",
+    "google-cloud-bigquery",
     "dbt-core>=1.10,<1.13",
     "moto[s3]",
     "pytest-httpx",
@@ -55,6 +56,9 @@ s3 = ["boto3"]
 
 # GCS-backed state (optional; google-cloud-storage loaded only when GCS URI is configured)
 gcs = ["google-cloud-storage"]
+
+# BigQuery table-backed state (optional; google-cloud-bigquery loaded only when a bigquery:// URI is configured)
+bigquery = ["google-cloud-bigquery"]
 
 # Azure Blob Storage-backed state (optional; azure-storage-blob and azure-identity loaded only when ABFSS URI is configured)
 azure = ["azure-storage-blob", "azure-identity"]

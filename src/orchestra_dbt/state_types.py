@@ -1,3 +1,4 @@
+import re
 from enum import Enum
 from pathlib import Path
 
@@ -10,6 +11,7 @@ class StateBackendKind(str, Enum):
     S3 = "s3"
     GCS = "gcs"
     AZURE = "azure"
+    BIGQUERY = "bigquery"
 
 
 class StateBackendConfig(BaseModel):
@@ -24,6 +26,9 @@ class StateBackendConfig(BaseModel):
     azure_account: str | None = None
     azure_container: str | None = None
     azure_key: str | None = None
+    bigquery_project: str | None = None
+    bigquery_dataset: str | None = None
+    bigquery_table: str | None = None
 
 
 def parse_s3_uri(uri: str) -> tuple[str, str]:
@@ -91,6 +96,31 @@ def parse_abfs_uri(uri: str) -> tuple[str, str, str]:
     return account, container, key
 
 
+_BQ_PROJECT_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]*")
+_BQ_DATASET_RE = re.compile(r"[A-Za-z0-9_]+")
+_BQ_TABLE_RE = re.compile(r"[A-Za-z0-9_-]+")
+
+
+def parse_bigquery_uri(uri: str) -> tuple[str, str, str]:
+    prefix = "bigquery://"
+    if not uri.lower().startswith(prefix):
+        msg = f"Expected BigQuery URI starting with {prefix!r}, got: {uri!r}"
+        raise ValueError(msg)
+    parts = [p.strip() for p in uri[len(prefix) :].split(".")]
+    if len(parts) != 3:
+        msg = f"BigQuery URI must be bigquery://project.dataset.table: {uri!r}"
+        raise ValueError(msg)
+    project, dataset, table = parts
+    if not (
+        _BQ_PROJECT_RE.fullmatch(project)
+        and _BQ_DATASET_RE.fullmatch(dataset)
+        and _BQ_TABLE_RE.fullmatch(table)
+    ):
+        msg = f"Invalid BigQuery URI (bad project, dataset or table name): {uri!r}"
+        raise ValueError(msg)
+    return project, dataset, table
+
+
 def backend_config_from_state_location(
     raw: str, resolve_relative_from: Path
 ) -> StateBackendConfig:
@@ -116,6 +146,14 @@ def backend_config_from_state_location(
             azure_account=account,
             azure_container=container,
             azure_key=key,
+        )
+    if stripped.lower().startswith("bigquery://"):
+        project, dataset, table = parse_bigquery_uri(stripped)
+        return StateBackendConfig(
+            kind=StateBackendKind.BIGQUERY,
+            bigquery_project=project,
+            bigquery_dataset=dataset,
+            bigquery_table=table,
         )
     p = Path(stripped).expanduser()
     if p.is_absolute():
