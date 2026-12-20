@@ -10,6 +10,7 @@ class StateBackendKind(str, Enum):
     S3 = "s3"
     GCS = "gcs"
     AZURE = "azure"
+    DATABRICKS_VOLUME = "databricks_volume"
 
 
 class StateBackendConfig(BaseModel):
@@ -24,6 +25,7 @@ class StateBackendConfig(BaseModel):
     azure_account: str | None = None
     azure_container: str | None = None
     azure_key: str | None = None
+    databricks_volume_path: str | None = None
 
 
 def parse_s3_uri(uri: str) -> tuple[str, str]:
@@ -91,6 +93,28 @@ def parse_abfs_uri(uri: str) -> tuple[str, str, str]:
     return account, container, key
 
 
+def parse_databricks_volume_uri(uri: str) -> str:
+    """Return the absolute Files API path (``/Volumes/catalog/schema/volume/...``)."""
+    prefix = "dbfs:"
+    if not uri.lower().startswith(prefix):
+        msg = f"Expected Databricks volume URI starting with 'dbfs:/Volumes/', got: {uri!r}"
+        raise ValueError(msg)
+    path = "/" + uri[len(prefix) :].lstrip("/")
+    parts = path.split("/")[1:]
+    # ["Volumes", catalog, schema, volume, <at least one path segment>]
+    if (
+        len(parts) < 5
+        or parts[0] != "Volumes"
+        or any(not part.strip() for part in parts)
+    ):
+        msg = (
+            "Databricks volume URI must be "
+            f"'dbfs:/Volumes/catalog/schema/volume/path/state.json': {uri!r}"
+        )
+        raise ValueError(msg)
+    return path
+
+
 def backend_config_from_state_location(
     raw: str, resolve_relative_from: Path
 ) -> StateBackendConfig:
@@ -116,6 +140,11 @@ def backend_config_from_state_location(
             azure_account=account,
             azure_container=container,
             azure_key=key,
+        )
+    if stripped.lower().startswith("dbfs:"):
+        return StateBackendConfig(
+            kind=StateBackendKind.DATABRICKS_VOLUME,
+            databricks_volume_path=parse_databricks_volume_uri(stripped),
         )
     p = Path(stripped).expanduser()
     if p.is_absolute():

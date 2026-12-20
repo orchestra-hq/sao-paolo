@@ -75,3 +75,11 @@ def resolved_state_backend(settings: OrchestraDbtSettings) -> StateBackend:
             return AzureStateBackend(
                 cfg.azure_account, cfg.azure_container, cfg.azure_key
             )
+        case StateBackendKind.DATABRICKS_VOLUME:
+            from .databricks_volume import DatabricksVolumeStateBackend
+
+            if cfg.databricks_volume_path is None:
+                raise RuntimeError(
+                    "State backend config is DATABRICKS_VOLUME but databricks_volume_path is missing"
+                )
+            return DatabricksVolumeStateBackend(cfg.databricks_volume_path)

@@ -47,7 +47,7 @@ jobs:
         run: |
           uv venv --python ${{ matrix.python-version }}
           uv pip install . "dbt-oss>=2,<3" azure-identity azure-storage-blob boto3 \
-            cloud-storage-mocker "moto[s3]" pytest pytest-httpx
+            cloud-storage-mocker databricks-sdk "moto[s3]" pytest pytest-httpx
           uv run --no-sync dbt --version
       - name: Run unit tests
         run: uv run --no-sync pytest tests/unit
