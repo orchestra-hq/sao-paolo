@@ -75,3 +75,14 @@ def resolved_state_backend(settings: OrchestraDbtSettings) -> StateBackend:
             return AzureStateBackend(
                 cfg.azure_account, cfg.azure_container, cfg.azure_key
             )
+        case StateBackendKind.SNOWFLAKE_STAGE:
+            from .snowflake_stage import SnowflakeStageStateBackend
+
+            if cfg.snowflake_stage is None or cfg.snowflake_stage_key is None:
+                raise RuntimeError(
+                    "State backend config is SNOWFLAKE_STAGE but snowflake_stage or "
+                    "snowflake_stage_key is missing"
+                )
+            return SnowflakeStageStateBackend(
+                cfg.snowflake_stage, cfg.snowflake_stage_key
+            )

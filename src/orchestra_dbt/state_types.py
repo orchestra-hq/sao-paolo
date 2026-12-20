@@ -1,3 +1,4 @@
+import re
 from enum import Enum
 from pathlib import Path
 
@@ -10,6 +11,7 @@ class StateBackendKind(str, Enum):
     S3 = "s3"
     GCS = "gcs"
     AZURE = "azure"
+    SNOWFLAKE_STAGE = "snowflake_stage"
 
 
 class StateBackendConfig(BaseModel):
@@ -24,6 +26,8 @@ class StateBackendConfig(BaseModel):
     azure_account: str | None = None
     azure_container: str | None = None
     azure_key: str | None = None
+    snowflake_stage: str | None = None
+    snowflake_stage_key: str | None = None
 
 
 def parse_s3_uri(uri: str) -> tuple[str, str]:
@@ -91,6 +95,47 @@ def parse_abfs_uri(uri: str) -> tuple[str, str, str]:
     return account, container, key
 
 
+_SNOWFLAKE_IDENTIFIER = re.compile(r"[A-Za-z_][A-Za-z0-9_$]*")
+_SNOWFLAKE_STAGE_PATH = re.compile(r"[A-Za-z0-9_.\-]+(/[A-Za-z0-9_.\-]+)*")
+
+
+def parse_snowflake_stage_uri(uri: str) -> tuple[str, str]:
+    """Parse `snowflake://@DATABASE.SCHEMA.STAGE/path/state.json`.
+
+    Returns the stage name (`DATABASE.SCHEMA.STAGE`, no `@`) and the file path
+    within the stage. Identifiers are unquoted Snowflake identifiers; the path is
+    restricted to characters that are safe in a stage reference and a file name.
+    """
+    prefix = "snowflake://@"
+    if not uri.lower().startswith(prefix):
+        msg = f"Expected Snowflake stage URI starting with {prefix!r}, got: {uri!r}"
+        raise ValueError(msg)
+    rest = uri[len(prefix) :]
+    if "/" not in rest:
+        msg = f"Snowflake stage URI must include a file path after the stage: {uri!r}"
+        raise ValueError(msg)
+    stage, _, key = rest.partition("/")
+    stage = stage.strip()
+    key = key.lstrip("/")
+    parts = stage.split(".")
+    if len(parts) != 3 or not all(_SNOWFLAKE_IDENTIFIER.fullmatch(p) for p in parts):
+        msg = (
+            "Snowflake stage URI must name the stage as DATABASE.SCHEMA.STAGE "
+            f"(unquoted identifiers): {uri!r}"
+        )
+        raise ValueError(msg)
+    if not key or not _SNOWFLAKE_STAGE_PATH.fullmatch(key):
+        msg = (
+            "Snowflake stage URI needs a file path of letters, digits, '_', '-', '.' "
+            f"and '/' ending in a file name: {uri!r}"
+        )
+        raise ValueError(msg)
+    if any(seg in (".", "..") for seg in key.split("/")):
+        msg = f"Snowflake stage URI path must not contain '.' or '..' segments: {uri!r}"
+        raise ValueError(msg)
+    return stage, key
+
+
 def backend_config_from_state_location(
     raw: str, resolve_relative_from: Path
 ) -> StateBackendConfig:
@@ -116,6 +161,13 @@ def backend_config_from_state_location(
             azure_account=account,
             azure_container=container,
             azure_key=key,
+        )
+    if stripped.lower().startswith("snowflake://@"):
+        stage, stage_key = parse_snowflake_stage_uri(stripped)
+        return StateBackendConfig(
+            kind=StateBackendKind.SNOWFLAKE_STAGE,
+            snowflake_stage=stage,
+            snowflake_stage_key=stage_key,
         )
     p = Path(stripped).expanduser()
     if p.is_absolute():

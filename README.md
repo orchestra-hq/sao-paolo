@@ -164,6 +164,21 @@ az login   # once, for local dev
 orc dbt run
 ```
 
+### Snowflake stage backend
+
+To store your dbt state on a Snowflake internal stage, install the optional dependency (`pip install 'dbt-orchestra[snowflake]'` or `uv sync --extra snowflake`). Credentials follow the Snowflake connector's default configuration: a default connection in `~/.snowflake/connections.toml` (set `SNOWFLAKE_DEFAULT_CONNECTION_NAME` to pick another one). The stage must already exist, and the role needs `USAGE` on its database and schema plus `READ` and `WRITE` on the stage (for example `CREATE STAGE db.schema.dbt_state;`). If the file does not exist yet, load starts with an empty state and save creates it. The state file parameter expects a `snowflake://@DATABASE.SCHEMA.STAGE/path/state.json` URI; the stage name is fully qualified with unquoted identifiers.
+
+```toml
+[tool.orchestra_dbt]
+use_stateful = true
+state_file = "snowflake://@MY_DB.MY_SCHEMA.DBT_STATE/orchestra/state.json"
+```
+
+```bash
+snow connection test   # or any other way of configuring a default connection
+orc dbt run
+```
+
 ## Daily usage
 
 Stateful orchestration only runs for `dbt build`, `dbt run`, and `dbt test`. Other dbt subcommands are passed through to dbt unchanged.
@@ -259,7 +274,7 @@ For boolean settings, if the environment variable is **set**, the merged value i
 
 | Key | Type | Default | Purpose |
 | --- | --- | --- | --- |
-| `state_file` | string (optional) | — | Local JSON path, `s3://bucket/key`, `gs://bucket/key`, or `abfss://container@account.dfs.core.windows.net/key` for state (see [backend table](#state-backends) above). |
+| `state_file` | string (optional) | — | Local JSON path, `s3://bucket/key`, `gs://bucket/key`, `abfss://container@account.dfs.core.windows.net/key`, or `snowflake://@DATABASE.SCHEMA.STAGE/path/state.json` for state (see [backend table](#state-backends) above). |
 | `use_stateful` | bool | `false` | Turn on stateful orchestration for supported dbt commands. |
 | `local_run` | bool | `true` | After reuse, revert patched files (typical for local iteration). |
 | `debug` | bool | `false` | Verbose logging. Read from the working directory's `pyproject.toml` (or `ORCHESTRA_DBT_DEBUG`), not the dbt project's. |
@@ -290,8 +305,8 @@ config:
 | Priority | Setting | Effect |
 | --- | --- | --- |
 | 1 | `ORCHESTRA_API_KEY` | Load/save state via Orchestra HTTP. When the API key is set, `ORCHESTRA_STATE_FILE` and `state_file` in `pyproject.toml` are **ignored** for choosing the state backend. |
-| 2 | `ORCHESTRA_STATE_FILE` | Path to a JSON file, or `s3://bucket/key`, `gs://bucket/key`, or `abfss://container@account.dfs.core.windows.net/key`. Relative file paths are resolved from the current working directory. Used only when `ORCHESTRA_API_KEY` is unset. |
-| 3 | `[tool.orchestra_dbt]` / `state_file` in `pyproject.toml` | Path to a JSON file, or `s3://bucket/key`, `gs://bucket/key`, or `abfss://container@account.dfs.core.windows.net/key`. Relative file paths are resolved from the directory that contains the **discovered** `pyproject.toml`; absolute paths are used as-is. Used only when `ORCHESTRA_API_KEY` is unset and `ORCHESTRA_STATE_FILE` is unset. |
+| 2 | `ORCHESTRA_STATE_FILE` | Path to a JSON file, or `s3://bucket/key`, `gs://bucket/key`, `abfss://container@account.dfs.core.windows.net/key`, or `snowflake://@DATABASE.SCHEMA.STAGE/path/state.json`. Relative file paths are resolved from the current working directory. Used only when `ORCHESTRA_API_KEY` is unset. |
+| 3 | `[tool.orchestra_dbt]` / `state_file` in `pyproject.toml` | Path to a JSON file, or `s3://bucket/key`, `gs://bucket/key`, `abfss://container@account.dfs.core.windows.net/key`, or `snowflake://@DATABASE.SCHEMA.STAGE/path/state.json`. Relative file paths are resolved from the directory that contains the **discovered** `pyproject.toml`; absolute paths are used as-is. Used only when `ORCHESTRA_API_KEY` is unset and `ORCHESTRA_STATE_FILE` is unset. |
 
 ### Warehouse adapters and implicit source freshness
 

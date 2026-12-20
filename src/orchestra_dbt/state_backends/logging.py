@@ -3,7 +3,9 @@ from typing import Literal
 from ..logger import log_info
 from ..models import StateApiModel
 
-StateBackendLabel = Literal["http", "local_file", "s3", "gcs", "azure"]
+StateBackendLabel = Literal[
+    "http", "local_file", "s3", "gcs", "azure", "snowflake_stage"
+]
 
 _LOAD_MESSAGE_LABEL: dict[StateBackendLabel, str] = {
     "http": "Orchestra HTTP",
@@ -11,6 +13,7 @@ _LOAD_MESSAGE_LABEL: dict[StateBackendLabel, str] = {
     "s3": "S3",
     "gcs": "GCS",
     "azure": "Azure Blob Storage",
+    "snowflake_stage": "Snowflake stage",
 }
 
 
@@ -20,7 +23,7 @@ def log_state_loaded(backend: StateBackendLabel, state: StateApiModel) -> None:
 
 
 def log_state_saved(backend: StateBackendLabel) -> None:
-    if backend in ("s3", "gcs", "azure"):
+    if backend in ("s3", "gcs", "azure", "snowflake_stage"):
         log_info(f"State saved to {_LOAD_MESSAGE_LABEL[backend]}")
     else:
         log_info("State saved")

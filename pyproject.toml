@@ -42,6 +42,7 @@ dev = [
     "pytest-httpx",
     "pytest",
     "ruff",
+    "snowflake-connector-python>=5.4.0",
 ]
 
 # Warehouse adapters (optional). Not required for tests.
@@ -58,6 +59,10 @@ gcs = ["google-cloud-storage"]
 
 # Azure Blob Storage-backed state (optional; azure-storage-blob and azure-identity loaded only when ABFSS URI is configured)
 azure = ["azure-storage-blob", "azure-identity"]
+
+# Snowflake stage-backed state (optional; snowflake-connector-python loaded only when a snowflake://@ URI is configured).
+# >=5.4.0: the stage backend relies on cursor.execute(..., file_stream=...) and cursor.download_stream().
+snowflake = ["snowflake-connector-python>=5.4.0"]
 
 [project.scripts]
 orc = "orchestra_dbt.cli:main"
