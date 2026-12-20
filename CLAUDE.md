@@ -2,6 +2,9 @@
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) for general development and CI.
 
+Adding a state backend (somewhere new to keep dbt state)? Follow
+[docs/state-backends.md](docs/state-backends.md).
+
 ## Cutting a release
 
 Releases use [release-please](https://github.com/googleapis/release-please). The workflow
