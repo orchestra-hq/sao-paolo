@@ -75,3 +75,17 @@ def resolved_state_backend(settings: OrchestraDbtSettings) -> StateBackend:
             return AzureStateBackend(
                 cfg.azure_account, cfg.azure_container, cfg.azure_key
             )
+        case StateBackendKind.SNOWFLAKE_TABLE:
+            from .snowflake_table import SnowflakeTableStateBackend
+
+            if (
+                cfg.snowflake_database is None
+                or cfg.snowflake_schema is None
+                or cfg.snowflake_table is None
+            ):
+                raise RuntimeError(
+                    "State backend config is SNOWFLAKE_TABLE but snowflake_database, snowflake_schema, or snowflake_table is missing"
+                )
+            return SnowflakeTableStateBackend(
+                cfg.snowflake_database, cfg.snowflake_schema, cfg.snowflake_table
+            )

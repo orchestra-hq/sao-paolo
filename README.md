@@ -149,6 +149,18 @@ gcloud auth application-default login   # once, for local dev
 orc dbt run
 ```
 
+### Snowflake table backend
+
+To store your dbt state in a Snowflake table, install the optional dependency (`pip install 'dbt-orchestra[snowflake]'` or `uv sync --extra snowflake`). The state file is `snowflake://DATABASE.SCHEMA.TABLE` (plain identifiers: letters, digits, `_`, `$`; they are upper-cased and quoted). The connection comes from the connector's default config resolution: the default connection in `~/.snowflake/connections.toml`, or the one named by `SNOWFLAKE_DEFAULT_CONNECTION_NAME`. The database and schema must already exist; the table is created on first save. The role needs USAGE on the database and schema, CREATE TABLE on the schema (first run) and SELECT, INSERT, UPDATE on the table.
+
+The table has columns `asset_external_id` (string, unique), `item` (VARIANT, the state item as JSON) and `updated_at`. Rows are upserted and never deleted.
+
+```toml
+[tool.orchestra_dbt]
+use_stateful = true
+state_file = "snowflake://MY_DB.MY_SCHEMA.DBT_STATE"
+```
+
 ### ABS backend
 
 To store your dbt state in Azure Blob Storage, install the optional dependency (`pip install 'dbt-orchestra[azure]'` or `uv sync --extra azure`). Credentials follow [DefaultAzureCredential](https://learn.microsoft.com/en-us/azure/developer/python/sdk/authentication/credential-chains#defaultazurecredential-overview) — run `az login` for local development, or configure a service principal via `AZURE_CLIENT_ID` / `AZURE_CLIENT_SECRET` / `AZURE_TENANT_ID`, or rely on the attached managed identity when running on Azure. Alternatively, set `AZURE_STORAGE_CONNECTION_STRING` for simpler setups. The container must already exist; if the blob does not exist yet, load starts with an empty state and save creates the blob. The state file parameter expects an `abfs://` or `abfss://` URI of the form `abfss://container@account.dfs.core.windows.net/path`. Both schemes always connect via TLS.
@@ -259,7 +271,7 @@ For boolean settings, if the environment variable is **set**, the merged value i
 
 | Key | Type | Default | Purpose |
 | --- | --- | --- | --- |
-| `state_file` | string (optional) | — | Local JSON path, `s3://bucket/key`, `gs://bucket/key`, or `abfss://container@account.dfs.core.windows.net/key` for state (see [backend table](#state-backends) above). |
+| `state_file` | string (optional) | — | Local JSON path, `s3://bucket/key`, `gs://bucket/key`, `abfss://container@account.dfs.core.windows.net/key`, or `snowflake://DATABASE.SCHEMA.TABLE` for state (see [backend table](#state-backends) above). |
 | `use_stateful` | bool | `false` | Turn on stateful orchestration for supported dbt commands. |
 | `local_run` | bool | `true` | After reuse, revert patched files (typical for local iteration). |
 | `debug` | bool | `false` | Verbose logging. Read from the working directory's `pyproject.toml` (or `ORCHESTRA_DBT_DEBUG`), not the dbt project's. |
@@ -290,8 +302,8 @@ config:
 | Priority | Setting | Effect |
 | --- | --- | --- |
 | 1 | `ORCHESTRA_API_KEY` | Load/save state via Orchestra HTTP. When the API key is set, `ORCHESTRA_STATE_FILE` and `state_file` in `pyproject.toml` are **ignored** for choosing the state backend. |
-| 2 | `ORCHESTRA_STATE_FILE` | Path to a JSON file, or `s3://bucket/key`, `gs://bucket/key`, or `abfss://container@account.dfs.core.windows.net/key`. Relative file paths are resolved from the current working directory. Used only when `ORCHESTRA_API_KEY` is unset. |
-| 3 | `[tool.orchestra_dbt]` / `state_file` in `pyproject.toml` | Path to a JSON file, or `s3://bucket/key`, `gs://bucket/key`, or `abfss://container@account.dfs.core.windows.net/key`. Relative file paths are resolved from the directory that contains the **discovered** `pyproject.toml`; absolute paths are used as-is. Used only when `ORCHESTRA_API_KEY` is unset and `ORCHESTRA_STATE_FILE` is unset. |
+| 2 | `ORCHESTRA_STATE_FILE` | Path to a JSON file, or `s3://bucket/key`, `gs://bucket/key`, `abfss://container@account.dfs.core.windows.net/key`, or `snowflake://DATABASE.SCHEMA.TABLE`. Relative file paths are resolved from the current working directory. Used only when `ORCHESTRA_API_KEY` is unset. |
+| 3 | `[tool.orchestra_dbt]` / `state_file` in `pyproject.toml` | Path to a JSON file, or `s3://bucket/key`, `gs://bucket/key`, `abfss://container@account.dfs.core.windows.net/key`, or `snowflake://DATABASE.SCHEMA.TABLE`. Relative file paths are resolved from the directory that contains the **discovered** `pyproject.toml`; absolute paths are used as-is. Used only when `ORCHESTRA_API_KEY` is unset and `ORCHESTRA_STATE_FILE` is unset. |
 
 ### Warehouse adapters and implicit source freshness
 

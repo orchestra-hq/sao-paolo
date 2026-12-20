@@ -10,6 +10,7 @@ class StateBackendKind(str, Enum):
     S3 = "s3"
     GCS = "gcs"
     AZURE = "azure"
+    SNOWFLAKE_TABLE = "snowflake_table"
 
 
 class StateBackendConfig(BaseModel):
@@ -24,6 +25,9 @@ class StateBackendConfig(BaseModel):
     azure_account: str | None = None
     azure_container: str | None = None
     azure_key: str | None = None
+    snowflake_database: str | None = None
+    snowflake_schema: str | None = None
+    snowflake_table: str | None = None
 
 
 def parse_s3_uri(uri: str) -> tuple[str, str]:
@@ -91,6 +95,22 @@ def parse_abfs_uri(uri: str) -> tuple[str, str, str]:
     return account, container, key
 
 
+def parse_snowflake_table_uri(uri: str) -> tuple[str, str, str]:
+    prefix = "snowflake://"
+    if not uri.lower().startswith(prefix):
+        msg = f"Expected Snowflake URI starting with {prefix!r}, got: {uri!r}"
+        raise ValueError(msg)
+    rest = uri[len(prefix) :]
+    if rest.startswith("@"):
+        msg = f"Snowflake stage URIs are not table URIs: {uri!r}"
+        raise ValueError(msg)
+    parts = [p.strip() for p in rest.split(".")]
+    if len(parts) != 3 or not all(parts):
+        msg = f"Snowflake table URI must be snowflake://DATABASE.SCHEMA.TABLE: {uri!r}"
+        raise ValueError(msg)
+    return parts[0], parts[1], parts[2]
+
+
 def backend_config_from_state_location(
     raw: str, resolve_relative_from: Path
 ) -> StateBackendConfig:
@@ -116,6 +136,14 @@ def backend_config_from_state_location(
             azure_account=account,
             azure_container=container,
             azure_key=key,
+        )
+    if stripped.lower().startswith("snowflake://"):
+        database, schema, table = parse_snowflake_table_uri(stripped)
+        return StateBackendConfig(
+            kind=StateBackendKind.SNOWFLAKE_TABLE,
+            snowflake_database=database,
+            snowflake_schema=schema,
+            snowflake_table=table,
         )
     p = Path(stripped).expanduser()
     if p.is_absolute():
