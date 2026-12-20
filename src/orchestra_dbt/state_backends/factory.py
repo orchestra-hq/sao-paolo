@@ -75,3 +75,17 @@ def resolved_state_backend(settings: OrchestraDbtSettings) -> StateBackend:
             return AzureStateBackend(
                 cfg.azure_account, cfg.azure_container, cfg.azure_key
             )
+        case StateBackendKind.DATABRICKS_TABLE:
+            from .databricks_table import DatabricksTableStateBackend
+
+            if (
+                cfg.databricks_catalog is None
+                or cfg.databricks_schema is None
+                or cfg.databricks_table is None
+            ):
+                raise RuntimeError(
+                    "State backend config is DATABRICKS_TABLE but databricks_catalog, databricks_schema, or databricks_table is missing"
+                )
+            return DatabricksTableStateBackend(
+                cfg.databricks_catalog, cfg.databricks_schema, cfg.databricks_table
+            )

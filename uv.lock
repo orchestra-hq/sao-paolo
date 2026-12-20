@@ -1,5 +1,5 @@
 version = 1
-revision = 5
+revision = 3
 requires-python = ">=3.11, <3.15"
 resolution-markers = [
     "python_full_version >= '3.13'",
@@ -449,6 +449,22 @@ wheels = [
 ]
 
 [[package]]
+name = "databricks-sdk"
+version = "0.178.0"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "certifi" },
+    { name = "google-auth" },
+    { name = "protobuf" },
+    { name = "requests" },
+    { name = "urllib3" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/89/dd/f26ba70aff12fbece1cf4208eee995a699454ee43f99347af0245675762b/databricks_sdk-0.178.0.tar.gz", hash = "sha256:43ebe78a2354dc98910808d379c532f49c7e9702d9576b910920c82f4afe8736", size = 1455897, upload-time = "2026-12-17T05:24:03.798Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/f7/a1/8fa35e139392734b6ddbd3e3a12eafb19b53a702af9990d2196922d92d09/databricks_sdk-0.178.0-py3-none-any.whl", hash = "sha256:2edd0ca18ce994721ecec8996338569b3888d9b24edbf04fe53b5515a43d3022", size = 1396732, upload-time = "2026-12-17T05:24:02.418Z" },
+]
+
+[[package]]
 name = "dbt-adapters"
 version = "1.24.5"
 source = { registry = "https://pypi.org/simple" }
@@ -592,6 +608,9 @@ azure = [
     { name = "azure-identity" },
     { name = "azure-storage-blob" },
 ]
+databricks = [
+    { name = "databricks-sdk" },
+]
 debug = [
     { name = "awscrt" },
     { name = "boto3" },
@@ -603,6 +622,7 @@ dev = [
     { name = "basedpyright" },
     { name = "boto3" },
     { name = "cloud-storage-mocker" },
+    { name = "databricks-sdk" },
     { name = "dbt-core" },
     { name = "moto", extra = ["s3"] },
     { name = "pytest" },
@@ -629,6 +649,8 @@ requires-dist = [
     { name = "boto3", marker = "extra == 's3'" },
     { name = "click" },
     { name = "cloud-storage-mocker", marker = "extra == 'dev'" },
+    { name = "databricks-sdk", marker = "extra == 'databricks'" },
+    { name = "databricks-sdk", marker = "extra == 'dev'" },
     { name = "dbt-core", marker = "extra == 'dev'", specifier = ">=1.10,<1.13" },
     { name = "dbt-duckdb", marker = "extra == 'adapters'" },
     { name = "dbt-postgres", marker = "extra == 'adapters'" },
@@ -644,7 +666,7 @@ requires-dist = [
     { name = "pyyaml" },
     { name = "ruff", marker = "extra == 'dev'" },
 ]
-provides-extras = ["dev", "adapters", "debug", "s3", "gcs", "azure"]
+provides-extras = ["dev", "adapters", "debug", "s3", "gcs", "azure", "databricks"]
 
 [[package]]
 name = "dbt-postgres"

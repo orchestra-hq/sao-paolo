@@ -43,7 +43,8 @@ def save_state(
 ) -> None:
     """Save only this run's updated nodes, leaving every other stored node as it is.
 
-    The HTTP backend upserts each node it is sent, so it is sent only the updates.
+    The HTTP backend and upserting table backends (those with `upserts = True`)
+    write each node they are sent by key, so they are sent only the updates.
     File backends rewrite the whole file, so the updates are merged onto state
     re-read at save time, or a concurrent run's writes would be reverted. That
     re-read is unfiltered, so other integration accounts' entries in a shared
@@ -57,7 +58,7 @@ def save_state(
     if not updates:
         return
     backend: StateBackend = resolved_state_backend(settings)
-    if isinstance(backend, HttpStateBackend):
+    if isinstance(backend, HttpStateBackend) or getattr(backend, "upserts", False):
         backend.save(StateApiModel(state=updates))
         return
     try:

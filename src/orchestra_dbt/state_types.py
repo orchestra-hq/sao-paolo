@@ -1,3 +1,4 @@
+import re
 from enum import Enum
 from pathlib import Path
 
@@ -10,6 +11,7 @@ class StateBackendKind(str, Enum):
     S3 = "s3"
     GCS = "gcs"
     AZURE = "azure"
+    DATABRICKS_TABLE = "databricks_table"
 
 
 class StateBackendConfig(BaseModel):
@@ -24,6 +26,9 @@ class StateBackendConfig(BaseModel):
     azure_account: str | None = None
     azure_container: str | None = None
     azure_key: str | None = None
+    databricks_catalog: str | None = None
+    databricks_schema: str | None = None
+    databricks_table: str | None = None
 
 
 def parse_s3_uri(uri: str) -> tuple[str, str]:
@@ -91,6 +96,35 @@ def parse_abfs_uri(uri: str) -> tuple[str, str, str]:
     return account, container, key
 
 
+# Unity Catalog names can't contain spaces, periods, slashes or control characters.
+# We accept a stricter subset (and always backtick-quote them in SQL), so a name
+# from the URI can never break out of its quoted identifier.
+_DATABRICKS_IDENTIFIER = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9_-]{0,254}$")
+
+
+def parse_databricks_uri(uri: str) -> tuple[str, str, str]:
+    prefix = "databricks://"
+    if not uri.lower().startswith(prefix):
+        msg = f"Expected Databricks URI starting with {prefix!r}, got: {uri!r}"
+        raise ValueError(msg)
+    parts = [part.strip() for part in uri[len(prefix) :].split(".")]
+    if len(parts) != 3:
+        msg = (
+            "Databricks URI must be databricks://catalog.schema.table "
+            f"(three dot-separated names): {uri!r}"
+        )
+        raise ValueError(msg)
+    for part in parts:
+        if not _DATABRICKS_IDENTIFIER.match(part):
+            msg = (
+                f"Invalid Databricks name {part!r} in {uri!r}: use letters, digits, "
+                "underscores and hyphens only"
+            )
+            raise ValueError(msg)
+    catalog, schema, table = parts
+    return catalog, schema, table
+
+
 def backend_config_from_state_location(
     raw: str, resolve_relative_from: Path
 ) -> StateBackendConfig:
@@ -116,6 +150,14 @@ def backend_config_from_state_location(
             azure_account=account,
             azure_container=container,
             azure_key=key,
+        )
+    if stripped.lower().startswith("databricks://"):
+        catalog, schema, table = parse_databricks_uri(stripped)
+        return StateBackendConfig(
+            kind=StateBackendKind.DATABRICKS_TABLE,
+            databricks_catalog=catalog,
+            databricks_schema=schema,
+            databricks_table=table,
         )
     p = Path(stripped).expanduser()
     if p.is_absolute():

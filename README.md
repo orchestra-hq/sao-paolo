@@ -164,6 +164,22 @@ az login   # once, for local dev
 orc dbt run
 ```
 
+### Databricks table backend
+
+To store your dbt state in a Unity Catalog table, install the optional dependency (`pip install 'dbt-orchestra[databricks]'` or `uv sync --extra databricks`). Credentials follow [Databricks unified authentication](https://docs.databricks.com/aws/en/dev-tools/auth/unified-auth) — run `databricks auth login` for local development, set `DATABRICKS_HOST` / `DATABRICKS_TOKEN` (or OAuth client variables), or use a `~/.databrickscfg` profile. SQL runs on a SQL warehouse named by `DATABRICKS_WAREHOUSE_ID`, which must be set. The catalog and schema must already exist; if the table does not exist yet, load starts with an empty state and save creates it. The state file parameter expects `databricks://catalog.schema.table`. The table has columns `asset_external_id` (`STRING`), `item` (`STRING`, the node's state as JSON) and `updated_at` (`TIMESTAMP`). Each save runs one `MERGE` that only touches the nodes this run changed. Needed grants: `USE CATALOG`, `USE SCHEMA`, `SELECT` and `MODIFY` on the table, plus `CREATE TABLE` on the schema for the first run, and `CAN USE` on the warehouse.
+
+```toml
+[tool.orchestra_dbt]
+use_stateful = true
+state_file = "databricks://my_catalog.my_schema.dbt_state"
+```
+
+```bash
+databricks auth login                      # once, for local dev
+export DATABRICKS_WAREHOUSE_ID=<warehouse-id>
+orc dbt run
+```
+
 ## Daily usage
 
 Stateful orchestration only runs for `dbt build`, `dbt run`, and `dbt test`. Other dbt subcommands are passed through to dbt unchanged.
@@ -259,7 +275,7 @@ For boolean settings, if the environment variable is **set**, the merged value i
 
 | Key | Type | Default | Purpose |
 | --- | --- | --- | --- |
-| `state_file` | string (optional) | — | Local JSON path, `s3://bucket/key`, `gs://bucket/key`, or `abfss://container@account.dfs.core.windows.net/key` for state (see [backend table](#state-backends) above). |
+| `state_file` | string (optional) | — | Local JSON path, `s3://bucket/key`, `gs://bucket/key`, `abfss://container@account.dfs.core.windows.net/key`, or `databricks://catalog.schema.table` for state (see [backend table](#state-backends) above). |
 | `use_stateful` | bool | `false` | Turn on stateful orchestration for supported dbt commands. |
 | `local_run` | bool | `true` | After reuse, revert patched files (typical for local iteration). |
 | `debug` | bool | `false` | Verbose logging. Read from the working directory's `pyproject.toml` (or `ORCHESTRA_DBT_DEBUG`), not the dbt project's. |
@@ -290,8 +306,8 @@ config:
 | Priority | Setting | Effect |
 | --- | --- | --- |
 | 1 | `ORCHESTRA_API_KEY` | Load/save state via Orchestra HTTP. When the API key is set, `ORCHESTRA_STATE_FILE` and `state_file` in `pyproject.toml` are **ignored** for choosing the state backend. |
-| 2 | `ORCHESTRA_STATE_FILE` | Path to a JSON file, or `s3://bucket/key`, `gs://bucket/key`, or `abfss://container@account.dfs.core.windows.net/key`. Relative file paths are resolved from the current working directory. Used only when `ORCHESTRA_API_KEY` is unset. |
-| 3 | `[tool.orchestra_dbt]` / `state_file` in `pyproject.toml` | Path to a JSON file, or `s3://bucket/key`, `gs://bucket/key`, or `abfss://container@account.dfs.core.windows.net/key`. Relative file paths are resolved from the directory that contains the **discovered** `pyproject.toml`; absolute paths are used as-is. Used only when `ORCHESTRA_API_KEY` is unset and `ORCHESTRA_STATE_FILE` is unset. |
+| 2 | `ORCHESTRA_STATE_FILE` | Path to a JSON file, or `s3://bucket/key`, `gs://bucket/key`, `abfss://container@account.dfs.core.windows.net/key`, or `databricks://catalog.schema.table`. Relative file paths are resolved from the current working directory. Used only when `ORCHESTRA_API_KEY` is unset. |
+| 3 | `[tool.orchestra_dbt]` / `state_file` in `pyproject.toml` | Path to a JSON file, or `s3://bucket/key`, `gs://bucket/key`, `abfss://container@account.dfs.core.windows.net/key`, or `databricks://catalog.schema.table`. Relative file paths are resolved from the directory that contains the **discovered** `pyproject.toml`; absolute paths are used as-is. Used only when `ORCHESTRA_API_KEY` is unset and `ORCHESTRA_STATE_FILE` is unset. |
 
 ### Warehouse adapters and implicit source freshness
 
