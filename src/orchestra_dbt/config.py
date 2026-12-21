@@ -11,7 +11,7 @@ from pydantic import (
     model_validator,
 )
 
-from .durations import parse_lag_tolerance_minutes
+from .durations import parse_lag_tolerance_seconds
 from .project_discovery import find_orchestra_dbt_config
 
 
@@ -30,7 +30,7 @@ class OrchestraDbtSettings(BaseModel):
     scope_source_freshness_to_selection: bool = False
     # Opt-in lag_tolerance (e.g. "45m") for models without their own window.
     default_lag_tolerance: str | None = None
-    _default_lag_tolerance_minutes: int | None = PrivateAttr(None)
+    _default_lag_tolerance_seconds: int | None = PrivateAttr(None)
     # Where the settings were read from; a relative state_file resolves against it.
     pyproject_dir: Path | None = None
 
@@ -45,7 +45,7 @@ class OrchestraDbtSettings(BaseModel):
     def _parse_default_lag_tolerance(self) -> Self:
         if self.default_lag_tolerance is not None:
             try:
-                self._default_lag_tolerance_minutes = parse_lag_tolerance_minutes(
+                self._default_lag_tolerance_seconds = parse_lag_tolerance_seconds(
                     self.default_lag_tolerance
                 )
             except ValueError as e:
@@ -53,8 +53,8 @@ class OrchestraDbtSettings(BaseModel):
         return self
 
     @property
-    def default_lag_tolerance_minutes(self) -> int | None:
-        return self._default_lag_tolerance_minutes
+    def default_lag_tolerance_seconds(self) -> int | None:
+        return self._default_lag_tolerance_seconds
 
 
 def _env_bool(name: str) -> bool | None:
