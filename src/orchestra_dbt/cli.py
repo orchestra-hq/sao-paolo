@@ -253,7 +253,15 @@ def main(args: tuple[str, ...]) -> None:
         apply_relation_existence_gate(parsed_dag, paths_to_run, list(dbt_args))
 
     # Edit the DAG inline.
-    calculate_nodes_to_run(parsed_dag)
+    calculate_nodes_to_run(
+        parsed_dag,
+        selected_fqns=nodes_to_run.selectors if nodes_to_run else None,
+        # `run` builds models only, `build` everything, `test` nothing.
+        rebuilt_prefixes={
+            "build": ("model.", "seed.", "snapshot."),
+            "run": ("model.",),
+        }.get(dbt_args[1], ()),
+    )
 
     nodes_to_reuse: dict[str, MaterialisationNode] = {}
     node_count = 0

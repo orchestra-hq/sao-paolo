@@ -45,6 +45,7 @@ def parse_freshness_config(config: dict, node_id: str = "") -> FreshnessConfig:
             freshness_config.sla_seconds = parse_lag_tolerance_seconds(
                 state["lag_tolerance"]
             )
+            freshness_config.bypass_on_upstream_code_change = True
         except ValueError as e:
             log_warn(f"Ignoring state.lag_tolerance on {node_id}: {e}")
     if freshness_config.sla_seconds is None and build_after:
@@ -111,8 +112,11 @@ def _propagate_config_to_node(
     if materialisation_node.freshness_config.sla_seconds is not None:
         return
 
-    # Without its own config, start from the default (None if unset).
+    # The default window also gets the code-change bypass.
     materialisation_node.freshness_config.sla_seconds = default_sla_seconds
+    materialisation_node.freshness_config.bypass_on_upstream_code_change = (
+        default_sla_seconds is not None
+    )
 
     child_ids = children.get(node_id, [])
     if not child_ids:
