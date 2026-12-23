@@ -1,6 +1,6 @@
 from datetime import UTC, datetime
 
-from src.orchestra_dbt.logger import log_reused_nodes
+from src.orchestra_dbt.logger import log_rebuilt_nodes, log_reused_nodes
 from src.orchestra_dbt.models import (
     Freshness,
     FreshnessConfig,
@@ -42,3 +42,20 @@ class TestLogReusedNodes:
             "1 of 2 REUSED node_1 - reason_1 (last updated: 2026-01-01 00:00:00+00:00)",
             "2 of 2 REUSED node_2 - Brand new node (last updated: none)",
         ]
+
+
+def test_log_rebuilt_nodes_formatting(capsys):
+    node = MaterialisationNode(
+        asset_external_id="a",
+        freshness_config=FreshnessConfig(),
+        freshness=Freshness.DIRTY,
+        checksum="c",
+        dbt_path="p",
+        file_path="p",
+        reason="Checksum changed since last run.",
+        sources={},
+    )
+    log_rebuilt_nodes({"model.proj.a": node})
+    out = capsys.readouterr().out
+    assert "1 node(s) to be rebuilt:" in out
+    assert "1 of 1 REBUILT model.proj.a - Checksum changed since last run." in out

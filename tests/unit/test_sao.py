@@ -152,7 +152,10 @@ class TestShouldMarkDirtyFromSingleUpstream:
                     reason="Node not seen before",
                     freshness_config=FreshnessConfig(),
                 ),
-                (True, None),
+                (
+                    True,
+                    "Source source.test has new data since last build. No window.",
+                ),
             ),
             # Clean Source -> Model with invalid config
             (
@@ -214,7 +217,10 @@ class TestShouldMarkDirtyFromSingleUpstream:
                     freshness_config=FreshnessConfig(sla_seconds=900),
                     reason="Node not seen before",
                 ),
-                (True, None),
+                (
+                    True,
+                    "Source source.test has new data since last build. Window of 15 minutes has passed.",
+                ),
             ),
             # Clean parent Model -> parent updated a while ago
             (
@@ -295,7 +301,10 @@ class TestShouldMarkDirtyFromSingleUpstream:
                     freshness_config=FreshnessConfig(sla_seconds=900),
                     reason="Node not seen before",
                 ),
-                (True, None),
+                (
+                    True,
+                    "Upstream model.a was built more recently. Window of 15 minutes has passed.",
+                ),
             ),
         ],
     )
@@ -862,3 +871,34 @@ class TestInheritedWindowClock:
         calculate_nodes_to_run(dag)
         reason = cast(MaterialisationNode, dag.nodes["grandparent"]).reason
         assert "Window counted from child's last build." in reason
+
+
+class TestRebuildReasons:
+    def test_upstream_rebuilt_reason_is_stored_on_dirty_node(self):
+        """parent (dirty) -> child, with no window on child."""
+        recent = datetime.now(UTC) - timedelta(minutes=5)
+
+        def node(name: str, freshness: Freshness) -> MaterialisationNode:
+            return MaterialisationNode(
+                asset_external_id=name,
+                freshness=freshness,
+                checksum="1",
+                dbt_path=f"{name}.sql",
+                file_path=f"{name}.sql",
+                last_updated=recent,
+                reason="",
+                sources={},
+                freshness_config=FreshnessConfig(),
+            )
+
+        dag = ParsedDag(
+            nodes={
+                "parent": node("parent", Freshness.DIRTY),
+                "child": node("child", Freshness.CLEAN),
+            },
+            edges=[Edge(from_="parent", to_="child")],
+        )
+        calculate_nodes_to_run(dag)
+        child = cast(MaterialisationNode, dag.nodes["child"])
+        assert child.freshness == Freshness.DIRTY
+        assert child.reason == "Upstream parent is being rebuilt. No window."

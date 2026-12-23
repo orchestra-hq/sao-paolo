@@ -34,6 +34,13 @@ def log_error(msg) -> None:
     _log(msg, "red", error=True)
 
 
+def log_rebuilt_nodes(nodes_to_rebuild: dict[str, MaterialisationNode]) -> None:
+    total_nodes: int = len(nodes_to_rebuild)
+    log_info(f"{total_nodes} node(s) to be rebuilt:")
+    for counter, (node_id, node) in enumerate(nodes_to_rebuild.items(), start=1):
+        log_info(f"{counter} of {total_nodes} REBUILT {node_id} - {node.reason}")
+
+
 def log_reused_nodes(nodes_to_reuse: dict[str, MaterialisationNode]) -> None:
     total_nodes: int = len(nodes_to_reuse)
     log_info(f"{total_nodes} node(s) to be reused:")
