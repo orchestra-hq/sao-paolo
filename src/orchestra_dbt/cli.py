@@ -90,6 +90,37 @@ def _validate_environment(settings: OrchestraDbtSettings) -> None:
             log_debug("State backend: Orchestra HTTP (API key set).")
 
 
+_BUILT_TYPES = {"build": ("model", "seed", "snapshot"), "run": ("model",)}
+_RESOURCE_TYPE_FLAGS = ("--resource-type", "--resource-types")
+_EXCLUDE_RESOURCE_TYPE_FLAGS = ("--exclude-resource-type", "--exclude-resource-types")
+
+
+def _flag_values(args: tuple[str, ...], flags: tuple[str, ...]) -> set[str]:
+    """Values of `--flag a b`, `--flag=a` and repeats, for variadic flags."""
+    values: set[str] = set()
+    collecting = False
+    for arg in args:
+        name, _, inline = arg.partition("=")
+        if arg.startswith("-"):
+            collecting = name in flags and not inline
+            if name in flags and inline:
+                values.add(inline)
+        elif collecting:
+            values.add(arg)
+    return values
+
+
+def rebuilt_node_prefixes(dbt_args: tuple[str, ...]) -> tuple[str, ...]:
+    """Node id prefixes the command builds: `run` models, `build` models, seeds and
+    snapshots (narrowed by resource-type flags), `test` none."""
+    types = set(_BUILT_TYPES.get(dbt_args[1], ()))
+    included = _flag_values(dbt_args[2:], _RESOURCE_TYPE_FLAGS)
+    if included and not included & {"all", "default"}:
+        types &= included
+    types -= _flag_values(dbt_args[2:], _EXCLUDE_RESOURCE_TYPE_FLAGS)
+    return tuple(sorted(f"{t}." for t in types))
+
+
 def _run_dbt_passthrough(dbt_args: tuple[str, ...]) -> None:
     try:
         sys.exit(subprocess.run(dbt_args, check=False).returncode)
@@ -259,11 +290,8 @@ def main(args: tuple[str, ...]) -> None:
     if settings.verify_relations_exist:
         apply_relation_existence_gate(parsed_dag, paths_to_run, list(dbt_args))
 
-    # `run` builds models only, `build` everything, `test` nothing.
-    rebuilt_prefixes: tuple[str, ...] = {
-        "build": ("model.", "seed.", "snapshot."),
-        "run": ("model.",),
-    }.get(dbt_args[1], ())
+    # Unknown selection (ls failed): don't guess which nodes get rebuilt.
+    rebuilt_prefixes = rebuilt_node_prefixes(dbt_args) if nodes_to_run else ()
 
     # Edit the DAG inline.
     calculate_nodes_to_run(parsed_dag)
