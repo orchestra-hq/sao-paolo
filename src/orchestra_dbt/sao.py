@@ -76,7 +76,7 @@ def should_mark_dirty_from_single_upstream(
         return True, None
 
     reason = None
-    dirty_reason = f"Upstream {upstream_id} is being rebuilt."
+    dirty_reason = f"Upstream {upstream_id} needs rebuilding."
 
     match upstream_node.node_type:
         case NodeType.SOURCE:

@@ -901,4 +901,4 @@ class TestRebuildReasons:
         calculate_nodes_to_run(dag)
         child = cast(MaterialisationNode, dag.nodes["child"])
         assert child.freshness == Freshness.DIRTY
-        assert child.reason == "Upstream parent is being rebuilt. No window."
+        assert child.reason == "Upstream parent needs rebuilding. No window."
