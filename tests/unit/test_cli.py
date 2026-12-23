@@ -118,3 +118,27 @@ def test_stays_quiet_when_scoping_is_off(
     _run()
 
     assert not any("Could not resolve the selection" in w for w in warnings)
+
+
+@pytest.mark.parametrize(
+    ("args", "expected"),
+    [
+        (("dbt", "run"), ("model.",)),
+        (("dbt", "test"), ()),
+        (("dbt", "build"), ("model.", "seed.", "snapshot.")),
+        (("dbt", "build", "--resource-type", "model"), ("model.",)),
+        (
+            ("dbt", "build", "--resource-type", "seed", "snapshot", "-s", "a"),
+            ("seed.", "snapshot."),
+        ),
+        (
+            ("dbt", "build", "--resource-type=seed", "--resource-type", "test"),
+            ("seed.",),
+        ),
+        (("dbt", "build", "--resource-type", "all"), ("model.", "seed.", "snapshot.")),
+        (("dbt", "build", "--exclude-resource-type", "seed"), ("model.", "snapshot.")),
+        (("dbt", "build", "--resource-type", "test"), ()),
+    ],
+)
+def test_rebuilt_node_prefixes(args, expected):
+    assert cli.rebuilt_node_prefixes(args) == expected
